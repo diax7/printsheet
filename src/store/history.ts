@@ -52,6 +52,11 @@ export class History<T> {
     return next;
   }
 
+  /** Every state undo or redo can reach, the present included. */
+  all(): T[] {
+    return [...this.past, this.current, ...this.future];
+  }
+
   /** Forget every step and start from `state` (a new or opened sheet). */
   reset(state: T): void {
     this.past = [];
