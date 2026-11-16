@@ -156,6 +156,18 @@ describe('buildPdf', () => {
     expect(matrices(doc)).toHaveLength(3);
   });
 
+  it('draws only images that exist in the page resources', async () => {
+    const s = sheet([design('d1'), design('d2', { assetId: 'a2', xMm: 300 })]);
+    const doc = await build(s, [asset('a1'), asset('a2')]);
+    const page = doc.getPages()[0];
+    const contents = lookup(doc, page?.node.get(PDFName.of('Contents')));
+    const parts = contents instanceof PDFRawStream ? [contents] : (contents as unknown as { asArray(): PDFObject[] }).asArray().map((r) => lookup(doc, r) as PDFRawStream);
+    const text = parts.map((p) => Buffer.from(inflateSync(p.contents)).toString('latin1')).join('\n');
+    const drawn = [...text.matchAll(/\/(\S+)\s+Do/g)].map((m) => `/${m[1]}`);
+    expect(drawn).toHaveLength(2);
+    expect(drawn.toSorted()).toEqual([...images(doc).keys()].toSorted());
+  });
+
   it('places an unrotated design exactly where the model says', async () => {
     const d = design('d1');
     const doc = await build(sheet([d]), [asset('a1')]);

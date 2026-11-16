@@ -6,6 +6,7 @@
  */
 import {
   PDFDocument,
+  type PDFName,
   type PDFPage,
   type PDFRef,
   concatTransformationMatrix,
@@ -109,7 +110,7 @@ export function designMatrix(d: Design, pageHeightPt: number): [number, number, 
   return [a, b, c, dd, cx - 0.5 * a - 0.5 * c, cy - 0.5 * b - 0.5 * dd];
 }
 
-function drawDesigns(page: PDFPage, placed: ReadonlyArray<{ design: Design; name: string }>, opts: PdfOptions): void {
+function drawDesigns(page: PDFPage, placed: ReadonlyArray<{ design: Design; name: PDFName }>, opts: PdfOptions): void {
   const { width, height } = page.getSize();
   const ops = [];
   if (opts.mirror) ops.push(pushGraphicsState(), concatTransformationMatrix(-1, 0, 0, 1, width, 0));
@@ -144,18 +145,19 @@ export async function buildPdf(
     byAsset.set(d.assetId, [...(byAsset.get(d.assetId) ?? []), d]);
   }
 
-  const names = new Map<string, string>();
+  // Keep the PDFName itself: its text form starts with "/", and drawObject would add another.
+  const names = new Map<string, PDFName>();
   let done = 0;
   for (const [assetId, placements] of byAsset) {
     const asset = assets.get(assetId) as ImageAsset;
     const ref = await embedImage(doc, asset, embedSize(asset, placements, opts.pdfMaxDpi), opts, deps);
-    names.set(assetId, page.node.newXObject('Im', ref).asString());
+    names.set(assetId, page.node.newXObject('Im', ref));
     deps.onProgress?.(++done, byAsset.size);
   }
 
   drawDesigns(
     page,
-    sheet.designs.map((design) => ({ design, name: names.get(design.assetId) as string })),
+    sheet.designs.map((design) => ({ design, name: names.get(design.assetId) as PDFName })),
     opts,
   );
   return doc.save();
