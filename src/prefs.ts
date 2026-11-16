@@ -2,7 +2,13 @@
  * Preferences remembered in this browser (not part of the sheet or its undo history): the
  * workspace look, the user's own width presets and the last export settings.
  */
-import { BUILT_IN_PRESETS, MAX_WIDTH_MM, MIN_WIDTH_MM, type ExportOptions, type Preset } from '@/model/types';
+import {
+  BUILT_IN_PRESETS,
+  MAX_WIDTH_MM,
+  MIN_WIDTH_MM,
+  type ExportOptions,
+  type Preset,
+} from '@/model/types';
 
 export type Background = 'transparent' | 'white' | 'black' | 'custom';
 
@@ -50,20 +56,29 @@ export function loadPrefs(): Prefs {
   }
   if (typeof raw !== 'object' || raw === null) return structuredClone(DEFAULT_PREFS);
   const r = raw as Record<string, unknown>;
-  const e = (typeof r['exportOptions'] === 'object' && r['exportOptions'] !== null ? r['exportOptions'] : {}) as Record<string, unknown>;
+  const e = (
+    typeof r['exportOptions'] === 'object' && r['exportOptions'] !== null ? r['exportOptions'] : {}
+  ) as Record<string, unknown>;
   const d = DEFAULT_PREFS.exportOptions;
   return {
     background: ['transparent', 'white', 'black', 'custom'].includes(r['background'] as string)
       ? (r['background'] as Background)
       : DEFAULT_PREFS.background,
-    customColor: typeof r['customColor'] === 'string' && /^#[0-9a-f]{6}$/i.test(r['customColor']) ? r['customColor'] : DEFAULT_PREFS.customColor,
+    customColor:
+      typeof r['customColor'] === 'string' && /^#[0-9a-f]{6}$/i.test(r['customColor'])
+        ? r['customColor']
+        : DEFAULT_PREFS.customColor,
     grid: r['grid'] === true,
     allowRotate: r['allowRotate'] !== false,
-    presets: Array.isArray(r['presets']) ? r['presets'].filter(isPreset).map((p) => ({ ...p, builtIn: false })) : [],
+    presets: Array.isArray(r['presets'])
+      ? r['presets'].filter(isPreset).map((p) => ({ ...p, builtIn: false }))
+      : [],
     exportOptions: {
       format: e['format'] === 'png' ? 'png' : e['format'] === 'pdf' ? 'pdf' : d.format,
       color: e['color'] === 'cmyk' ? 'cmyk' : 'rgb',
-      pngDpi: [150, 300, 360, 600].includes(e['pngDpi'] as number) ? (e['pngDpi'] as ExportOptions['pngDpi']) : d.pngDpi,
+      pngDpi: [150, 300, 360, 600].includes(e['pngDpi'] as number)
+        ? (e['pngDpi'] as ExportOptions['pngDpi'])
+        : d.pngDpi,
       pdfMaxDpi: e['pdfMaxDpi'] === 300 || e['pdfMaxDpi'] === 600 ? e['pdfMaxDpi'] : 'original',
       mirror: e['mirror'] === true,
     },

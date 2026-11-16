@@ -24,7 +24,12 @@ function labelStep(scale: number): number {
   return STEPS_MM.find((mm) => mm * scale >= 50 && mm >= 10) ?? 1000;
 }
 
-function draw(canvas: HTMLCanvasElement, horizontal: boolean, transform: TMat2D, sheetWidthMm: number): void {
+function draw(
+  canvas: HTMLCanvasElement,
+  horizontal: boolean,
+  transform: TMat2D,
+  sheetWidthMm: number,
+): void {
   const ctx = prepare(canvas);
   if (!ctx) return;
   const length = horizontal ? canvas.clientWidth : canvas.clientHeight;
@@ -75,7 +80,12 @@ function draw(canvas: HTMLCanvasElement, horizontal: boolean, transform: TMat2D,
   ctx.stroke();
 }
 
-export function drawRulers(top: HTMLCanvasElement, left: HTMLCanvasElement, transform: TMat2D, sheetWidthMm: number): void {
+export function drawRulers(
+  top: HTMLCanvasElement,
+  left: HTMLCanvasElement,
+  transform: TMat2D,
+  sheetWidthMm: number,
+): void {
   draw(top, true, transform, sheetWidthMm);
   draw(left, false, transform, sheetWidthMm);
 }

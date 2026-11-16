@@ -4,7 +4,15 @@
  */
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { addImages, collectErrors, designs, openApp, selectInList, state, typeField } from './helpers';
+import {
+  addImages,
+  collectErrors,
+  designs,
+  openApp,
+  selectInList,
+  state,
+  typeField,
+} from './helpers';
 
 let errors: string[] = [];
 test.beforeEach(async ({ page }) => {
@@ -35,7 +43,10 @@ test('saves a project file and opens it again exactly', async ({ page }, info) =
   await page.getByRole('button', { name: 'Rotate 90° right' }).click();
   await typeField(page, '#gap', '3');
   const before = await state(page);
-  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#save-project')]);
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.click('#save-project'),
+  ]);
   expect(download.suggestedFilename()).toMatch(/\.printsheet$/);
   const file = path.join(info.outputDir, download.suggestedFilename());
   await download.saveAs(file);
@@ -48,7 +59,9 @@ test('saves a project file and opens it again exactly', async ({ page }, info) =
   await expect(page.locator('.design-item')).toHaveCount(2);
   const after = await state(page);
   expect(after.sheet).toEqual(before.sheet);
-  expect(after.assets.map((a) => a.id).toSorted()).toEqual(before.assets.map((a) => a.id).toSorted());
+  expect(after.assets.map((a) => a.id).toSorted()).toEqual(
+    before.assets.map((a) => a.id).toSorted(),
+  );
 });
 
 test('asks before replacing the sheet, and keeps it on cancel', async ({ page }) => {
@@ -61,7 +74,11 @@ test('asks before replacing the sheet, and keeps it on cancel', async ({ page })
 
 test('refuses a file that is not a project, and keeps the current sheet', async ({ page }) => {
   await addImages(page, ['f-shape.png']);
-  await page.setInputFiles('#project-input', { name: 'fake.printsheet', mimeType: 'application/octet-stream', buffer: Buffer.from('not a project at all') });
+  await page.setInputFiles('#project-input', {
+    name: 'fake.printsheet',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.from('not a project at all'),
+  });
   await expect(page.locator('.toast.error')).toContainText('not a PrintSheet project');
   expect(await designs(page)).toHaveLength(1);
 });
@@ -79,7 +96,10 @@ test('keeps an image that undo can bring back, across a reload', async ({ page }
   await expect(page.locator('.design-item')).toHaveCount(2);
 });
 
-test('a new sheet in one tab does not destroy the sheet another tab is saving', async ({ page, context }) => {
+test('a new sheet in one tab does not destroy the sheet another tab is saving', async ({
+  page,
+  context,
+}) => {
   await addImages(page, ['f-shape.png', 'bordered.png']);
   await expect(page.locator('#save-status')).toHaveText('Saved in this browser');
   const other = await context.newPage();

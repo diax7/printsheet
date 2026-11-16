@@ -5,7 +5,14 @@
 import { findIssues, type Issue } from '@/model/checks';
 import { dpiLevel, effectiveDpi, sheetLengthMm, contentLengthMm } from '@/model/geometry';
 import { formatCm } from '@/model/units';
-import { MAX_SHEET_LENGTH_MM, MAX_WIDTH_MM, MIN_WIDTH_MM, type Design, type ImageAsset, type Settings } from '@/model/types';
+import {
+  MAX_SHEET_LENGTH_MM,
+  MAX_WIDTH_MM,
+  MIN_WIDTH_MM,
+  type Design,
+  type ImageAsset,
+  type Settings,
+} from '@/model/types';
 import { readyPreview } from '@/image/previews';
 import { byId, el, icon, readNumber, setInputValue } from '@/editor/dom';
 import { allPresets, type Prefs } from '@/prefs';
@@ -29,7 +36,12 @@ export interface PanelHandlers {
 }
 
 /** Commit a typed number when it is in range; mark the field invalid otherwise. */
-function bindNumber(input: HTMLInputElement, min: number, max: number, apply: (value: number) => void): void {
+function bindNumber(
+  input: HTMLInputElement,
+  min: number,
+  max: number,
+  apply: (value: number) => void,
+): void {
   input.addEventListener('change', () => {
     const value = readNumber(input);
     if (value === null || value < min || value > max) {
@@ -43,35 +55,68 @@ function bindNumber(input: HTMLInputElement, min: number, max: number, apply: (v
   });
 }
 
-function renderRow(d: Design, asset: ImageAsset | undefined, issues: Issue[], selected: boolean): HTMLLIElement {
+function renderRow(
+  d: Design,
+  asset: ImageAsset | undefined,
+  issues: Issue[],
+  selected: boolean,
+): HTMLLIElement {
   const preview = readyPreview(d.assetId);
-  const thumb = preview ? el('img', { class: 'thumb', src: preview.thumbUrl, alt: '' }) : el('span', { class: 'thumb' });
+  const thumb = preview
+    ? el('img', { class: 'thumb', src: preview.thumbUrl, alt: '' })
+    : el('span', { class: 'thumb' });
   const flags = el('span', { class: 'design-flags' });
   if (asset) {
     const level = dpiLevel(effectiveDpi(d, asset));
-    flags.append(el('span', { class: `dpi dpi-${level}`, text: `${Math.round(effectiveDpi(d, asset))} DPI`, title: level === 'good' ? 'Sharp' : ISSUE_TEXT[level === 'ok' ? 'ok-dpi' : 'low-dpi'] }));
+    flags.append(
+      el('span', {
+        class: `dpi dpi-${level}`,
+        text: `${Math.round(effectiveDpi(d, asset))} DPI`,
+        title: level === 'good' ? 'Sharp' : ISSUE_TEXT[level === 'ok' ? 'ok-dpi' : 'low-dpi'],
+      }),
+    );
   }
   const warnings = issues.filter((i) => i.kind !== 'ok-dpi' && i.kind !== 'low-dpi');
   if (warnings.length) {
     const serious = warnings.some((i) => isSerious(i.kind));
-    const flag = el('span', { class: `flag${serious ? ' danger' : ''}`, title: [...new Set(warnings.map((w) => ISSUE_TEXT[w.kind]))].join('\n') }, icon('warning'));
+    const flag = el(
+      'span',
+      {
+        class: `flag${serious ? ' danger' : ''}`,
+        title: [...new Set(warnings.map((w) => ISSUE_TEXT[w.kind]))].join('\n'),
+      },
+      icon('warning'),
+    );
     flags.append(flag);
   }
   return el(
     'li',
-    { class: 'design-item', role: 'option', 'aria-selected': selected ? 'true' : 'false', tabindex: 0, 'data-id': d.id },
+    {
+      class: 'design-item',
+      role: 'option',
+      'aria-selected': selected ? 'true' : 'false',
+      tabindex: 0,
+      'data-id': d.id,
+    },
     thumb,
     el(
       'div',
       {},
       el('div', { class: 'design-name', text: d.name }),
-      el('div', { class: 'design-meta', text: `${formatCm(d.widthMm)} × ${formatCm(d.heightMm)} cm${d.locked ? ', locked' : ''}` }),
+      el('div', {
+        class: 'design-meta',
+        text: `${formatCm(d.widthMm)} × ${formatCm(d.heightMm)} cm${d.locked ? ', locked' : ''}`,
+      }),
     ),
     flags,
   );
 }
 
-export function mountPanel(store: Store, getPrefs: () => Prefs, handlers: PanelHandlers): { render(): void } {
+export function mountPanel(
+  store: Store,
+  getPrefs: () => Prefs,
+  handlers: PanelHandlers,
+): { render(): void } {
   const meters = byId('film-meters');
   const size = byId('film-size');
   const counts = byId('film-counts');
@@ -89,9 +134,13 @@ export function mountPanel(store: Store, getPrefs: () => Prefs, handlers: PanelH
     store.commit({ ...sheet, settings: { ...sheet.settings, ...patch } });
   };
 
-  bindNumber(width, MIN_WIDTH_MM / 10, MAX_WIDTH_MM / 10, (cm) => setSettings({ sheetWidthMm: Math.round(cm * 10 * 10) / 10 }));
+  bindNumber(width, MIN_WIDTH_MM / 10, MAX_WIDTH_MM / 10, (cm) =>
+    setSettings({ sheetWidthMm: Math.round(cm * 10 * 10) / 10 }),
+  );
   bindNumber(gap, 0, 100, (mm) => setSettings({ gapMm: mm }));
-  bindNumber(fixedLength, 1, MAX_SHEET_LENGTH_MM / 10, (cm) => setSettings({ fixedLengthMm: cm * 10 }));
+  bindNumber(fixedLength, 1, MAX_SHEET_LENGTH_MM / 10, (cm) =>
+    setSettings({ fixedLengthMm: cm * 10 }),
+  );
   preset.addEventListener('change', () => {
     const chosen = allPresets(getPrefs()).find((p) => p.id === preset.value);
     if (chosen) setSettings({ sheetWidthMm: chosen.widthMm });
@@ -102,9 +151,10 @@ export function mountPanel(store: Store, getPrefs: () => Prefs, handlers: PanelH
       const mode = button.dataset['length'] === 'fixed' ? 'fixed' : 'auto';
       const sheet = store.get().sheet;
       // Switching to Fixed starts from the current content length, rounded up to 10 cm.
-      const fixed = mode === 'fixed' && sheet.settings.lengthMode === 'auto'
-        ? Math.max(100, Math.ceil(contentLengthMm(sheet.designs) / 100) * 100)
-        : sheet.settings.fixedLengthMm;
+      const fixed =
+        mode === 'fixed' && sheet.settings.lengthMode === 'auto'
+          ? Math.max(100, Math.ceil(contentLengthMm(sheet.designs) / 100) * 100)
+          : sheet.settings.fixedLengthMm;
       setSettings({ lengthMode: mode, fixedLengthMm: Math.min(fixed, MAX_SHEET_LENGTH_MM) });
     });
   }
@@ -144,21 +194,41 @@ export function mountPanel(store: Store, getPrefs: () => Prefs, handlers: PanelH
 
     meters.textContent = (length / 1000).toFixed(2);
     size.textContent = `${formatCm(settings.sheetWidthMm)} × ${formatCm(length)} cm`;
-    const serious = [...issues.values()].filter((found) => found.some((i) => isSerious(i.kind))).length;
-    const warned = [...issues.values()].filter((found) => found.some((i) => !isSerious(i.kind) && i.kind !== 'ok-dpi')).length;
+    const serious = [...issues.values()].filter((found) =>
+      found.some((i) => isSerious(i.kind)),
+    ).length;
+    const warned = [...issues.values()].filter((found) =>
+      found.some((i) => !isSerious(i.kind) && i.kind !== 'ok-dpi'),
+    ).length;
     counts.replaceChildren(
       sheet.designs.length === 0
         ? 'No designs yet'
         : `${sheet.designs.length} design${sheet.designs.length === 1 ? '' : 's'}`,
-      ...(serious ? [', ', el('span', { class: 'danger', text: `${serious} need${serious === 1 ? 's' : ''} attention` })] : []),
+      ...(serious
+        ? [
+            ', ',
+            el('span', {
+              class: 'danger',
+              text: `${serious} need${serious === 1 ? 's' : ''} attention`,
+            }),
+          ]
+        : []),
       ...(warned ? [', ', el('span', { class: 'warn', text: `${warned} with warnings` })] : []),
     );
 
     const presets = allPresets(getPrefs());
     const match = presets.find((p) => Math.abs(p.widthMm - settings.sheetWidthMm) < 0.05);
-    const options = [...presets.map((p) => [p.id, `${p.name} (${formatCm(p.widthMm)} cm)`]), ['custom', 'Custom width']];
-    if (preset.options.length !== options.length || [...preset.options].some((o, i) => o.textContent !== options[i]?.[1])) {
-      preset.replaceChildren(...options.map(([value, label]) => el('option', { value: value ?? '', text: label ?? '' })));
+    const options = [
+      ...presets.map((p) => [p.id, `${p.name} (${formatCm(p.widthMm)} cm)`]),
+      ['custom', 'Custom width'],
+    ];
+    if (
+      preset.options.length !== options.length ||
+      [...preset.options].some((o, i) => o.textContent !== options[i]?.[1])
+    ) {
+      preset.replaceChildren(
+        ...options.map(([value, label]) => el('option', { value: value ?? '', text: label ?? '' })),
+      );
     }
     preset.value = match?.id ?? 'custom';
     setInputValue(width, formatCm(settings.sheetWidthMm));
@@ -173,11 +243,19 @@ export function mountPanel(store: Store, getPrefs: () => Prefs, handlers: PanelH
     const listKey = JSON.stringify([sheet.designs, selection, [...issues], [...assets.keys()]]);
     if (listKey === lastListKey) return;
     lastListKey = listKey;
-    const focusedId = (document.activeElement as HTMLElement | null)?.closest?.('[data-id]')?.getAttribute('data-id');
+    const focusedId = (document.activeElement as HTMLElement | null)
+      ?.closest?.('[data-id]')
+      ?.getAttribute('data-id');
     const selected = new Set(selection);
     // Top of the stack first, like layers in a design tool.
-    const rows = sheet.designs.toReversed().map((d) => renderRow(d, assets.get(d.assetId), issues.get(d.id) ?? [], selected.has(d.id)));
-    list.replaceChildren(...(rows.length ? rows : [el('li', { class: 'list-empty', text: 'Designs you add appear here.' })]));
+    const rows = sheet.designs
+      .toReversed()
+      .map((d) => renderRow(d, assets.get(d.assetId), issues.get(d.id) ?? [], selected.has(d.id)));
+    list.replaceChildren(
+      ...(rows.length
+        ? rows
+        : [el('li', { class: 'list-empty', text: 'Designs you add appear here.' })]),
+    );
     if (focusedId) list.querySelector<HTMLElement>(`[data-id="${CSS.escape(focusedId)}"]`)?.focus();
     list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' });
   }

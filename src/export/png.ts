@@ -20,7 +20,10 @@ export interface PngSize {
 
 export function pngSize(sheet: Sheet, dpi: number): PngSize {
   const lengthMm = Math.max(sheetLengthMm(sheet), contentLengthMm(sheet.designs));
-  return { widthPx: Math.round(mmToPx(sheet.settings.sheetWidthMm, dpi)), heightPx: Math.max(1, Math.round(mmToPx(lengthMm, dpi))) };
+  return {
+    widthPx: Math.round(mmToPx(sheet.settings.sheetWidthMm, dpi)),
+    heightPx: Math.max(1, Math.round(mmToPx(lengthMm, dpi))),
+  };
 }
 
 /** Why a PNG at this DPI cannot be made, or null when it can. */
@@ -57,7 +60,9 @@ export async function renderPng(
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(widthPx - 1, rowsPerStrip - 1, 1, 1);
   if (ctx.getImageData(widthPx - 1, rowsPerStrip - 1, 1, 1).data[3] !== 255) {
-    throw new Error('This sheet is too large for the browser to draw as one PNG. Choose a lower DPI or export a PDF.');
+    throw new Error(
+      'This sheet is too large for the browser to draw as one PNG. Choose a lower DPI or export a PDF.',
+    );
   }
 
   const placements: Placement[] = sheet.designs.map((design) => {
@@ -70,7 +75,10 @@ export async function renderPng(
     const id = p.design.assetId;
     lastRow.set(id, Math.max(lastRow.get(id) ?? 0, p.bottom));
     const n = neededPx.get(id) ?? { w: 0, h: 0 };
-    neededPx.set(id, { w: Math.max(n.w, p.design.widthMm * pxPerMm), h: Math.max(n.h, p.design.heightMm * pxPerMm) });
+    neededPx.set(id, {
+      w: Math.max(n.w, p.design.widthMm * pxPerMm),
+      h: Math.max(n.h, p.design.heightMm * pxPerMm),
+    });
   }
 
   const bitmaps = new Map<string, Promise<ImageBitmap>>();

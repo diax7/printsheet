@@ -49,7 +49,10 @@ function liveSelection(sheet: Sheet, ids: readonly string[]): string[] {
   return ids.filter((id) => present.has(id));
 }
 
-export function createStore(initial: Sheet, clock: { now: () => number } = { now: () => Date.now() }): Store {
+export function createStore(
+  initial: Sheet,
+  clock: { now: () => number } = { now: () => Date.now() },
+): Store {
   const history = new History<Sheet>(initial);
   let state: AppState = { sheet: initial, assets: new Map(), selection: [] };
   let lastMerge: { key: string; at: number } | null = null;
@@ -81,7 +84,11 @@ export function createStore(initial: Sheet, clock: { now: () => number } = { now
       if (merging) history.replace(next);
       else history.push(next);
       lastMerge = options.mergeKey === undefined ? null : { key: options.mergeKey, at: now };
-      emit({ ...state, sheet: next, selection: liveSelection(next, options.selection ?? state.selection) });
+      emit({
+        ...state,
+        sheet: next,
+        selection: liveSelection(next, options.selection ?? state.selection),
+      });
     },
 
     setSelection(ids) {

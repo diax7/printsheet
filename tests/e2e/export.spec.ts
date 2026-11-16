@@ -13,7 +13,17 @@ import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { decode } from 'fast-png';
 import { PDFDocument, PDFName, PDFRawStream, PDFDict, PDFRef } from 'pdf-lib';
-import { addImages, assetBytes, collectErrors, designs, downloadBytes, exportFile, openApp, state, typeField } from './helpers';
+import {
+  addImages,
+  assetBytes,
+  collectErrors,
+  designs,
+  downloadBytes,
+  exportFile,
+  openApp,
+  state,
+  typeField,
+} from './helpers';
 import type { Design } from '@/model/types';
 
 const DPI = 150;
@@ -25,7 +35,14 @@ interface Raster {
 }
 
 /** The oracle: alpha of every output pixel, computed from the model alone. */
-function oracleAlpha(sheetWidthMm: number, heightPx: number, list: Design[], images: Map<string, Raster>, mirror: boolean, breakFlip = false): Uint8Array {
+function oracleAlpha(
+  sheetWidthMm: number,
+  heightPx: number,
+  list: Design[],
+  images: Map<string, Raster>,
+  mirror: boolean,
+  breakFlip = false,
+): Uint8Array {
   const pxPerMm = DPI / 25.4;
   const width = Math.round(sheetWidthMm * pxPerMm);
   const out = new Uint8Array(width * heightPx);
@@ -84,7 +101,9 @@ function iou(a: Uint8Array, b: Uint8Array, width: number, height: number, widthB
 function mirrorRaster(r: Raster): Uint8Array {
   const alpha = alphaOf(r);
   const out = new Uint8Array(alpha.length);
-  for (let y = 0; y < r.height; y++) for (let x = 0; x < r.width; x++) out[y * r.width + x] = alpha[y * r.width + (r.width - 1 - x)] ?? 0;
+  for (let y = 0; y < r.height; y++)
+    for (let x = 0; x < r.width; x++)
+      out[y * r.width + x] = alpha[y * r.width + (r.width - 1 - x)] ?? 0;
   return out;
 }
 
@@ -115,12 +134,24 @@ async function renderWithPdfJs(page: Page, pdf: Buffer): Promise<Raster> {
         </script>`,
       });
     }
-    return route.fulfill({ contentType: 'text/javascript', body: readFileSync(path.join(build, name)) });
+    return route.fulfill({
+      contentType: 'text/javascript',
+      body: readFileSync(path.join(build, name)),
+    });
   });
   const tab = await page.context().newPage();
   await tab.goto(`${harness}/index.html`);
-  await tab.waitForFunction(() => (window as unknown as { harnessReady?: boolean }).harnessReady === true);
-  const base64 = await tab.evaluate(([b64, scale]) => (window as unknown as { renderPdf(b: string, s: number): Promise<string> }).renderPdf(b64 as string, scale as number), [pdf.toString('base64'), DPI / 72] as const);
+  await tab.waitForFunction(
+    () => (window as unknown as { harnessReady?: boolean }).harnessReady === true,
+  );
+  const base64 = await tab.evaluate(
+    ([b64, scale]) =>
+      (window as unknown as { renderPdf(b: string, s: number): Promise<string> }).renderPdf(
+        b64 as string,
+        scale as number,
+      ),
+    [pdf.toString('base64'), DPI / 72] as const,
+  );
   await tab.close();
   const png = decode(Buffer.from(base64, 'base64'));
   return { width: png.width, height: png.height, data: png.data };
@@ -141,9 +172,16 @@ async function buildCrossCheckSheet(page: Page): Promise<void> {
   await addImages(page, ['f-shape.png']);
   await page.keyboard.press('Control+d');
   await page.keyboard.press('Control+d');
-  const setups: Array<[number, boolean]> = [[0, false], [30, false], [30, true]];
+  const setups: Array<[number, boolean]> = [
+    [0, false],
+    [30, false],
+    [30, true],
+  ];
   for (const [i, [angle, flip]] of setups.entries()) {
-    await page.locator('.design-item').nth(2 - i).click();
+    await page
+      .locator('.design-item')
+      .nth(2 - i)
+      .click();
     await typeField(page, '#insp-width', '4');
     await typeField(page, '#insp-angle', String(angle));
     if (flip) await page.getByRole('button', { name: 'Flip horizontally' }).click();
@@ -165,7 +203,9 @@ test('exports a PDF from the file opened on disk, at the exact sheet size', asyn
   expect(width).toBeCloseTo((580 / 25.4) * 72, 2);
   const lengthMm = Number(await page.locator('#film-meters').textContent()) * 1000;
   expect(height).toBeCloseTo((lengthMm / 25.4) * 72, 0);
-  const xobjects = doc.context.lookup(pageOne?.node.Resources()?.get(PDFName.of('XObject')) as PDFRef | PDFDict) as PDFDict;
+  const xobjects = doc.context.lookup(
+    pageOne?.node.Resources()?.get(PDFName.of('XObject')) as PDFRef | PDFDict,
+  ) as PDFDict;
   // Two distinct images, four designs (Ctrl+D copied both selected): each image embedded once.
   expect(xobjects.entries()).toHaveLength(2);
   expect(s.sheet.designs).toHaveLength(4);
@@ -178,22 +218,32 @@ test('exports a PNG at the chosen DPI, with the DPI written into the file', asyn
   const png = decode(await downloadBytes(download));
   expect(png.width).toBe(Math.round((580 * 150) / 25.4));
   expect(png.channels).toBe(4);
-  expect(png.resolution).toEqual({ x: Math.round(150 / 0.0254), y: Math.round(150 / 0.0254), unit: 1 });
+  expect(png.resolution).toEqual({
+    x: Math.round(150 / 0.0254),
+    y: Math.round(150 / 0.0254),
+    unit: 1,
+  });
   // Transparent background: the corner far from any design is empty.
   expect(png.data[(png.width - 1) * 4 + 3]).toBe(0);
 });
 
-test('PNG and PDF (RGB, CMYK, mirrored) match an independent rasterisation of the model', async ({ page }) => {
+test('PNG and PDF (RGB, CMYK, mirrored) match an independent rasterisation of the model', async ({
+  page,
+}) => {
   test.slow();
   await buildCrossCheckSheet(page);
   const s = await state(page);
-  const images = new Map(Object.entries(await assetBytes(page)).map(([id, bytes]) => {
-    const png = decode(Uint8Array.from(bytes));
-    return [id, { width: png.width, height: png.height, data: png.data }];
-  }));
+  const images = new Map(
+    Object.entries(await assetBytes(page)).map(([id, bytes]) => {
+      const png = decode(Uint8Array.from(bytes));
+      return [id, { width: png.width, height: png.height, data: png.data }];
+    }),
+  );
   const list = s.sheet.designs;
 
-  const pngExport = decode(await downloadBytes(await exportFile(page, { format: 'png', dpi: 150 })));
+  const pngExport = decode(
+    await downloadBytes(await exportFile(page, { format: 'png', dpi: 150 })),
+  );
   const width = pngExport.width;
   const height = pngExport.height;
   const oracle = oracleAlpha(150, height, list, images, false);
@@ -206,11 +256,16 @@ test('PNG and PDF (RGB, CMYK, mirrored) match an independent rasterisation of th
   expect(wrong).toBeLessThan(pngScore - 0.1);
 
   // 2. PDF (RGB) drawn by pdf.js vs the oracle, and its colours vs the PNG's.
-  const pdfRgb = await renderWithPdfJs(page, await downloadBytes(await exportFile(page, { format: 'pdf', color: 'rgb' })));
+  const pdfRgb = await renderWithPdfJs(
+    page,
+    await downloadBytes(await exportFile(page, { format: 'pdf', color: 'rgb' })),
+  );
   const common = Math.min(height, pdfRgb.height);
   expect(Math.abs(pdfRgb.width - width)).toBeLessThanOrEqual(1);
   expect(Math.abs(pdfRgb.height - height)).toBeLessThanOrEqual(1);
-  expect(iou(oracle, alphaOf(pdfRgb), Math.min(width, pdfRgb.width), common, pdfRgb.width)).toBeGreaterThan(0.95);
+  expect(
+    iou(oracle, alphaOf(pdfRgb), Math.min(width, pdfRgb.width), common, pdfRgb.width),
+  ).toBeGreaterThan(0.95);
   let diff = 0;
   let count = 0;
   for (let y = 0; y < common; y++) {
@@ -218,7 +273,8 @@ test('PNG and PDF (RGB, CMYK, mirrored) match an independent rasterisation of th
       const i = (y * width + x) * 4;
       const j = (y * pdfRgb.width + x) * 4;
       if (pngExport.data[i + 3] === 255 && pdfRgb.data[j + 3] === 255) {
-        for (let c = 0; c < 3; c++) diff += Math.abs((pngExport.data[i + c] ?? 0) - (pdfRgb.data[j + c] ?? 0));
+        for (let c = 0; c < 3; c++)
+          diff += Math.abs((pngExport.data[i + c] ?? 0) - (pdfRgb.data[j + c] ?? 0));
         count += 3;
       }
     }
@@ -228,22 +284,58 @@ test('PNG and PDF (RGB, CMYK, mirrored) match an independent rasterisation of th
 
   // 3. CMYK PDF: pdf.js converts CMYK its own way, so only the shape is compared here (the
   //    channel values are checked in the unit tests).
-  const pdfCmyk = await renderWithPdfJs(page, await downloadBytes(await exportFile(page, { format: 'pdf', color: 'cmyk' })));
-  expect(iou(oracle, alphaOf(pdfCmyk), Math.min(width, pdfCmyk.width), Math.min(height, pdfCmyk.height), pdfCmyk.width)).toBeGreaterThan(0.95);
+  const pdfCmyk = await renderWithPdfJs(
+    page,
+    await downloadBytes(await exportFile(page, { format: 'pdf', color: 'cmyk' })),
+  );
+  expect(
+    iou(
+      oracle,
+      alphaOf(pdfCmyk),
+      Math.min(width, pdfCmyk.width),
+      Math.min(height, pdfCmyk.height),
+      pdfCmyk.width,
+    ),
+  ).toBeGreaterThan(0.95);
 
   // 4. Mirror: the mirrored PNG is the PNG flipped; the mirrored PDF matches the mirrored oracle.
-  const pngMirror = decode(await downloadBytes(await exportFile(page, { format: 'png', dpi: 150, mirror: true })));
-  expect(iou(mirrorRaster({ width, height, data: pngExport.data }), alphaOf({ width, height, data: pngMirror.data }), width, height)).toBeGreaterThan(0.98);
-  const pdfMirror = await renderWithPdfJs(page, await downloadBytes(await exportFile(page, { format: 'pdf', color: 'rgb', mirror: true })));
+  const pngMirror = decode(
+    await downloadBytes(await exportFile(page, { format: 'png', dpi: 150, mirror: true })),
+  );
+  expect(
+    iou(
+      mirrorRaster({ width, height, data: pngExport.data }),
+      alphaOf({ width, height, data: pngMirror.data }),
+      width,
+      height,
+    ),
+  ).toBeGreaterThan(0.98);
+  const pdfMirror = await renderWithPdfJs(
+    page,
+    await downloadBytes(await exportFile(page, { format: 'pdf', color: 'rgb', mirror: true })),
+  );
   const oracleMirror = oracleAlpha(150, height, list, images, true);
-  expect(iou(oracleMirror, alphaOf(pdfMirror), Math.min(width, pdfMirror.width), Math.min(height, pdfMirror.height), pdfMirror.width)).toBeGreaterThan(0.95);
+  expect(
+    iou(
+      oracleMirror,
+      alphaOf(pdfMirror),
+      Math.min(width, pdfMirror.width),
+      Math.min(height, pdfMirror.height),
+      pdfMirror.width,
+    ),
+  ).toBeGreaterThan(0.95);
 });
 
 test('CMYK PDF stores CMYK pixels with the transparency kept', async ({ page }) => {
   await addImages(page, ['f-shape.png']);
-  const doc = await PDFDocument.load(await downloadBytes(await exportFile(page, { format: 'pdf', color: 'cmyk' })), { updateMetadata: false });
+  const doc = await PDFDocument.load(
+    await downloadBytes(await exportFile(page, { format: 'pdf', color: 'cmyk' })),
+    { updateMetadata: false },
+  );
   const pageOne = doc.getPages()[0];
-  const xobjects = doc.context.lookup(pageOne?.node.Resources()?.get(PDFName.of('XObject')) as PDFRef | PDFDict) as PDFDict;
+  const xobjects = doc.context.lookup(
+    pageOne?.node.Resources()?.get(PDFName.of('XObject')) as PDFRef | PDFDict,
+  ) as PDFDict;
   const [, ref] = xobjects.entries()[0] ?? [];
   const image = doc.context.lookup(ref as PDFRef) as PDFRawStream;
   expect(image.dict.get(PDFName.of('ColorSpace'))).toEqual(PDFName.of('DeviceCMYK'));
@@ -253,9 +345,14 @@ test('CMYK PDF stores CMYK pixels with the transparency kept', async ({ page }) 
 test('the PDF image-quality limit shrinks a large image', async ({ page }) => {
   await addImages(page, ['f-shape.png']);
   await typeField(page, '#insp-width', '0.5');
-  const doc = await PDFDocument.load(await downloadBytes(await exportFile(page, { format: 'pdf', quality: '300' })), { updateMetadata: false });
+  const doc = await PDFDocument.load(
+    await downloadBytes(await exportFile(page, { format: 'pdf', quality: '300' })),
+    { updateMetadata: false },
+  );
   const pageOne = doc.getPages()[0];
-  const xobjects = doc.context.lookup(pageOne?.node.Resources()?.get(PDFName.of('XObject')) as PDFRef | PDFDict) as PDFDict;
+  const xobjects = doc.context.lookup(
+    pageOne?.node.Resources()?.get(PDFName.of('XObject')) as PDFRef | PDFDict,
+  ) as PDFDict;
   const [, ref] = xobjects.entries()[0] ?? [];
   const image = doc.context.lookup(ref as PDFRef) as PDFRawStream;
   // 5 mm at 300 DPI is 59 px; the original is 224 px wide.
@@ -268,7 +365,9 @@ test('a PNG too wide for the browser is refused with a way out', async ({ page }
   await page.click('#export');
   await page.locator('[data-group="format"][data-value="png"]').click();
   await page.locator('[data-group="dpi"][data-value="600"]').click();
-  await expect(page.locator('#export-dialog .notice.danger')).toContainText('lower DPI or export a PDF');
+  await expect(page.locator('#export-dialog .notice.danger')).toContainText(
+    'lower DPI or export a PDF',
+  );
   await expect(page.locator('#export-go')).toBeDisabled();
   await page.locator('[data-group="dpi"][data-value="300"]').click();
   await expect(page.locator('#export-go')).toBeEnabled();

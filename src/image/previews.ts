@@ -20,7 +20,11 @@ async function render(asset: ImageAsset, maxSide: number): Promise<HTMLCanvasEle
   const scale = Math.min(1, maxSide / Math.max(asset.widthPx, asset.heightPx));
   const width = Math.max(1, Math.round(asset.widthPx * scale));
   const height = Math.max(1, Math.round(asset.heightPx * scale));
-  const bitmap = await createImageBitmap(asset.blob, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' });
+  const bitmap = await createImageBitmap(asset.blob, {
+    resizeWidth: width,
+    resizeHeight: height,
+    resizeQuality: 'high',
+  });
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;

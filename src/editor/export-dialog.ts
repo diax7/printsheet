@@ -21,7 +21,11 @@ function defaultFileName(sheet: Sheet): string {
 
 /** File names keep letters, digits, spaces, dots, dashes and underscores. */
 export function safeFileName(name: string): string {
-  const cleaned = name.replace(/[^\p{L}\p{N} ._-]+/gu, '-').replace(/\s+/g, ' ').trim().slice(0, 120);
+  const cleaned = name
+    .replace(/[^\p{L}\p{N} ._-]+/gu, '-')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 120);
   return cleaned.replace(/\.(pdf|png)$/i, '') || 'printsheet';
 }
 
@@ -34,9 +38,17 @@ function radioGroup<T extends string | number>(
 ): HTMLElement {
   const group = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': label });
   for (const [v, text] of options) {
-    const button = el('button', { type: 'button', role: 'radio', 'aria-checked': String(v === value), 'data-value': String(v), 'data-group': name, text });
+    const button = el('button', {
+      type: 'button',
+      role: 'radio',
+      'aria-checked': String(v === value),
+      'data-value': String(v),
+      'data-group': name,
+      text,
+    });
     button.addEventListener('click', () => {
-      for (const b of group.querySelectorAll('button')) b.setAttribute('aria-checked', String(b === button));
+      for (const b of group.querySelectorAll('button'))
+        b.setAttribute('aria-checked', String(b === button));
       onChange(v);
     });
     group.append(button);
@@ -44,7 +56,11 @@ function radioGroup<T extends string | number>(
   return group;
 }
 
-export function openExportDialog(store: Store, getPrefs: () => Prefs, savePrefs: (p: Prefs) => void): void {
+export function openExportDialog(
+  store: Store,
+  getPrefs: () => Prefs,
+  savePrefs: (p: Prefs) => void,
+): void {
   const dialog = byId<HTMLDialogElement>('export-dialog');
   const { sheet, assets } = store.get();
   const prefs = getPrefs();
@@ -56,9 +72,19 @@ export function openExportDialog(store: Store, getPrefs: () => Prefs, savePrefs:
   const infoNotice = el('p', { class: 'notice' });
   const progress = el('progress', { max: '1', value: '0', hidden: true });
   const progressText = el('p', { class: 'hint', hidden: true });
-  const fileName = el('input', { type: 'text', id: 'export-name', value: opts.fileName, 'aria-label': 'File name' });
+  const fileName = el('input', {
+    type: 'text',
+    id: 'export-name',
+    value: opts.fileName,
+    'aria-label': 'File name',
+  });
   const extension = el('span', { class: 'hint' });
-  const exportButton = el('button', { class: 'btn btn-primary', type: 'button', id: 'export-go', text: 'Export' });
+  const exportButton = el('button', {
+    class: 'btn btn-primary',
+    type: 'button',
+    id: 'export-go',
+    text: 'Export',
+  });
   const cancelButton = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
 
   const colorRow = el('div', {});
@@ -76,17 +102,25 @@ export function openExportDialog(store: Store, getPrefs: () => Prefs, savePrefs:
     }
     summary.textContent = size + (warned ? `. ${warned} with warnings.` : '.');
 
-    const blocker = exportBlocker(sheet) ?? (opts.format === 'png' ? pngBlocker(sheet, opts.pngDpi) : null);
+    const blocker =
+      exportBlocker(sheet) ?? (opts.format === 'png' ? pngBlocker(sheet, opts.pngDpi) : null);
     blockNotice.textContent = blocker ?? '';
     blockNotice.hidden = !blocker;
     exportButton.disabled = blocker !== null || running !== null;
 
-    const notes: string[] = ['The background is always transparent, so only your designs are printed.'];
-    if (sheet.settings.lengthMode === 'fixed' && contentLengthMm(sheet.designs) > sheet.settings.fixedLengthMm) {
+    const notes: string[] = [
+      'The background is always transparent, so only your designs are printed.',
+    ];
+    if (
+      sheet.settings.lengthMode === 'fixed' &&
+      contentLengthMm(sheet.designs) > sheet.settings.fixedLengthMm
+    ) {
       notes.push(`Designs go past the fixed length, so the file is ${formatCm(length)} cm long.`);
     }
     if (opts.format === 'pdf' && opts.color === 'cmyk') {
-      notes.push('CMYK uses a standard press profile (FOGRA39), not your printer\'s. RGB lets the print shop\'s software use its own printer profile, which usually gives better colour.');
+      notes.push(
+        "CMYK uses a standard press profile (FOGRA39), not your printer's. RGB lets the print shop's software use its own printer profile, which usually gives better colour.",
+      );
     }
     if (opts.format === 'png') notes.push('Many DTF shops ask for PNG. It is always RGB.');
     infoNotice.textContent = notes.join(' ');
@@ -102,24 +136,57 @@ export function openExportDialog(store: Store, getPrefs: () => Prefs, savePrefs:
   };
 
   colorRow.append(
-    radioGroup('color', 'Colour', [['rgb', 'RGB'], ['cmyk', 'CMYK']], opts.color, (v) => {
-      opts.color = v;
-      refresh();
-    }),
+    radioGroup(
+      'color',
+      'Colour',
+      [
+        ['rgb', 'RGB'],
+        ['cmyk', 'CMYK'],
+      ],
+      opts.color,
+      (v) => {
+        opts.color = v;
+        refresh();
+      },
+    ),
   );
   pngRow.append(
-    radioGroup<ExportOptions['pngDpi']>('dpi', 'Resolution', [[150, '150'], [300, '300'], [360, '360'], [600, '600']], opts.pngDpi, (v) => {
-      opts.pngDpi = v;
-      refresh();
-    }),
+    radioGroup<ExportOptions['pngDpi']>(
+      'dpi',
+      'Resolution',
+      [
+        [150, '150'],
+        [300, '300'],
+        [360, '360'],
+        [600, '600'],
+      ],
+      opts.pngDpi,
+      (v) => {
+        opts.pngDpi = v;
+        refresh();
+      },
+    ),
     el('p', { class: 'hint', text: 'Pixels per inch. 300 is the usual print quality.' }),
   );
   pdfRow.append(
-    radioGroup<ExportOptions['pdfMaxDpi']>('quality', 'Image quality', [['original', 'Original'], [600, 'Up to 600 DPI'], [300, 'Up to 300 DPI']], opts.pdfMaxDpi, (v) => {
-      opts.pdfMaxDpi = v;
-      refresh();
+    radioGroup<ExportOptions['pdfMaxDpi']>(
+      'quality',
+      'Image quality',
+      [
+        ['original', 'Original'],
+        [600, 'Up to 600 DPI'],
+        [300, 'Up to 300 DPI'],
+      ],
+      opts.pdfMaxDpi,
+      (v) => {
+        opts.pdfMaxDpi = v;
+        refresh();
+      },
+    ),
+    el('p', {
+      class: 'hint',
+      text: 'Lowering it makes big files smaller. Images already below the limit are not changed.',
     }),
-    el('p', { class: 'hint', text: 'Lowering it makes big files smaller. Images already below the limit are not changed.' }),
   );
   const mirror = el('input', { type: 'checkbox', id: 'export-mirror', checked: opts.mirror });
   mirror.addEventListener('change', () => {
@@ -127,20 +194,39 @@ export function openExportDialog(store: Store, getPrefs: () => Prefs, savePrefs:
   });
 
   dialog.replaceChildren(
-    el('div', { class: 'dialog-body' },
+    el(
+      'div',
+      { class: 'dialog-body' },
       el('h2', { id: 'export-title', text: 'Export for printing' }),
-      el('p', { class: 'lead', text: 'One file at the exact print size, ready for the print shop.' }),
+      el('p', {
+        class: 'lead',
+        text: 'One file at the exact print size, ready for the print shop.',
+      }),
       summary,
       blockNotice,
-      el('div', { class: 'option-grid' },
+      el(
+        'div',
+        { class: 'option-grid' },
         el('span', { class: 'label', text: 'Format' }),
-        radioGroup('format', 'Format', [['pdf', 'PDF'], ['png', 'PNG']], opts.format, (v) => {
-          opts.format = v;
-          refresh();
-        }),
-        el('span', { class: 'label', text: 'Colour' }), colorRow,
-        el('span', { class: 'label', text: 'Image quality' }), pdfRow,
-        el('span', { class: 'label', text: 'Resolution (DPI)' }), pngRow,
+        radioGroup(
+          'format',
+          'Format',
+          [
+            ['pdf', 'PDF'],
+            ['png', 'PNG'],
+          ],
+          opts.format,
+          (v) => {
+            opts.format = v;
+            refresh();
+          },
+        ),
+        el('span', { class: 'label', text: 'Colour' }),
+        colorRow,
+        el('span', { class: 'label', text: 'Image quality' }),
+        pdfRow,
+        el('span', { class: 'label', text: 'Resolution (DPI)' }),
+        pngRow,
         el('span', { class: 'label', text: 'Mirror' }),
         el('label', { class: 'checkbox' }, mirror, 'Flip the whole sheet left to right'),
         el('span', { class: 'label', text: 'File name' }),
@@ -179,20 +265,32 @@ export function openExportDialog(store: Store, getPrefs: () => Prefs, savePrefs:
     progress.removeAttribute('value');
     progressText.textContent = 'Preparing…';
     const current = store.get();
-    running = startExport({ sheet: current.sheet, assets: [...current.assets.values()].filter((a) => current.sheet.designs.some((d) => d.assetId === a.id)), options: { ...opts } }, (done, total, stage) => {
-      progress.max = total;
-      progress.value = done;
-      progressText.textContent = `${stage}: ${Math.round((done / total) * 100)}%`;
-    });
+    running = startExport(
+      {
+        sheet: current.sheet,
+        assets: [...current.assets.values()].filter((a) =>
+          current.sheet.designs.some((d) => d.assetId === a.id),
+        ),
+        options: { ...opts },
+      },
+      (done, total, stage) => {
+        progress.max = total;
+        progress.value = done;
+        progressText.textContent = `${stage}: ${Math.round((done / total) * 100)}%`;
+      },
+    );
     refresh();
     cancelButton.textContent = 'Stop export';
     try {
       const blob = await running.result;
       download(blob, `${opts.fileName}.${opts.format}`);
       dialog.close();
-      toast(`Exported ${opts.fileName}.${opts.format} (${(blob.size / 1024 / 1024).toFixed(1)} MB).`);
+      toast(
+        `Exported ${opts.fileName}.${opts.format} (${(blob.size / 1024 / 1024).toFixed(1)} MB).`,
+      );
     } catch (error) {
-      if (!(error instanceof ExportCancelled)) toast(error instanceof Error ? error.message : String(error), 'error');
+      if (!(error instanceof ExportCancelled))
+        toast(error instanceof Error ? error.message : String(error), 'error');
       progress.hidden = true;
       progressText.hidden = true;
     } finally {
@@ -203,7 +301,8 @@ export function openExportDialog(store: Store, getPrefs: () => Prefs, savePrefs:
   });
 
   const observer = new MutationObserver(syncLabels);
-  for (const row of [colorRow, pdfRow, pngRow]) observer.observe(row, { attributes: true, attributeFilter: ['hidden'] });
+  for (const row of [colorRow, pdfRow, pngRow])
+    observer.observe(row, { attributes: true, attributeFilter: ['hidden'] });
   dialog.addEventListener('close', () => observer.disconnect(), { once: true });
   refresh();
   syncLabels();

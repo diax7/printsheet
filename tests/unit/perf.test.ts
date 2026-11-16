@@ -52,19 +52,26 @@ function time(fn: () => void): number {
 }
 
 const assets = new Map<string, ImageAsset>([
-  ['a1', { id: 'a1', name: 'a', blob: new Blob(), widthPx: 3000, heightPx: 3000, hasTransparency: true }],
+  [
+    'a1',
+    { id: 'a1', name: 'a', blob: new Blob(), widthPx: 3000, heightPx: 3000, hasTransparency: true },
+  ],
 ]);
 
 describe('performance budgets (400 designs)', () => {
   it('auto-arranges 400 designs in under 300 ms', () => {
     const s = randomSheet(400, 1);
     autoArrange(randomSheet(50, 9), 'all', { allowRotate: false });
-    expect(time(() => autoArrange(s, 'all', { allowRotate: false }))).toBeLessThan(300 * BUDGET_FACTOR);
+    expect(time(() => autoArrange(s, 'all', { allowRotate: false }))).toBeLessThan(
+      300 * BUDGET_FACTOR,
+    );
   });
 
   it('auto-arranges 400 designs with rotation in under 900 ms', () => {
     const s = randomSheet(400, 2);
-    expect(time(() => autoArrange(s, 'all', { allowRotate: true }))).toBeLessThan(900 * BUDGET_FACTOR);
+    expect(time(() => autoArrange(s, 'all', { allowRotate: true }))).toBeLessThan(
+      900 * BUDGET_FACTOR,
+    );
   });
 
   it('checks 400 designs for issues in under 20 ms', () => {
@@ -77,7 +84,19 @@ describe('performance budgets (400 designs)', () => {
     let n = 0;
     const s: Sheet = {
       designs: [
-        { id: 'd', assetId: 'a1', name: 'd', xMm: 15, yMm: 15, widthMm: 30, heightMm: 30, angleDeg: 0, flipX: false, flipY: false, locked: false },
+        {
+          id: 'd',
+          assetId: 'a1',
+          name: 'd',
+          xMm: 15,
+          yMm: 15,
+          widthMm: 30,
+          heightMm: 30,
+          angleDeg: 0,
+          flipX: false,
+          flipY: false,
+          locked: false,
+        },
       ],
       settings: { ...DEFAULT_SETTINGS },
     };

@@ -37,7 +37,14 @@ const pixels: PixelSource = async (asset, width, height) => {
   const resize = width !== asset.widthPx || height !== asset.heightPx;
   const bitmap = await createImageBitmap(
     asset.blob,
-    resize ? { resizeWidth: width, resizeHeight: height, resizeQuality: 'high', premultiplyAlpha: 'none' } : { premultiplyAlpha: 'none' },
+    resize
+      ? {
+          resizeWidth: width,
+          resizeHeight: height,
+          resizeQuality: 'high',
+          premultiplyAlpha: 'none',
+        }
+      : { premultiplyAlpha: 'none' },
   );
   try {
     const canvas = new OffscreenCanvas(width, height);
@@ -47,7 +54,9 @@ const pixels: PixelSource = async (asset, width, height) => {
     const data = ctx.getImageData(0, 0, width, height).data;
     // Sentinel against silent canvas failures: a non-empty image must not come back blank.
     if (!data.some((v, i) => i % 4 === 3 && v > 0)) {
-      throw new Error(`"${asset.name}" could not be read back (${width} × ${height} px). Try a smaller image.`);
+      throw new Error(
+        `"${asset.name}" could not be read back (${width} × ${height} px). Try a smaller image.`,
+      );
     }
     return data;
   } finally {
@@ -69,7 +78,8 @@ async function run({ sheet, assets, options }: ExportRequest): Promise<Blob> {
   const bytes = await buildPdf(sheet, map, options, {
     pixels,
     ...(toCmyk ? { toCmyk } : {}),
-    onProgress: (done, total) => post({ type: 'progress', done, total, stage: 'Adding images to the PDF' }),
+    onProgress: (done, total) =>
+      post({ type: 'progress', done, total, stage: 'Adding images to the PDF' }),
   });
   return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' });
 }
@@ -77,6 +87,7 @@ async function run({ sheet, assets, options }: ExportRequest): Promise<Blob> {
 self.addEventListener('message', (event: MessageEvent<ExportRequest>) => {
   run(event.data).then(
     (blob) => post({ type: 'done', blob }),
-    (error: unknown) => post({ type: 'error', message: error instanceof Error ? error.message : String(error) }),
+    (error: unknown) =>
+      post({ type: 'error', message: error instanceof Error ? error.message : String(error) }),
   );
 });

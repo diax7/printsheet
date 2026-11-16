@@ -20,7 +20,11 @@ import { mmToPt, mmToPx } from '@/model/units';
 import type { Design, ExportOptions, ImageAsset, Sheet } from '@/model/types';
 
 /** Returns the asset's RGBA pixels at the given size (resampled when smaller than the original). */
-export type PixelSource = (asset: ImageAsset, width: number, height: number) => Promise<Uint8ClampedArray>;
+export type PixelSource = (
+  asset: ImageAsset,
+  width: number,
+  height: number,
+) => Promise<Uint8ClampedArray>;
 
 export interface PdfDeps {
   pixels: PixelSource;
@@ -31,14 +35,22 @@ export interface PdfDeps {
 export type PdfOptions = Pick<ExportOptions, 'color' | 'pdfMaxDpi' | 'mirror' | 'fileName'>;
 
 /** Pixel size to embed: the original, or smaller so the largest placement is at the limit. */
-export function embedSize(asset: ImageAsset, placements: readonly Design[], maxDpi: PdfOptions['pdfMaxDpi']): {
+export function embedSize(
+  asset: ImageAsset,
+  placements: readonly Design[],
+  maxDpi: PdfOptions['pdfMaxDpi'],
+): {
   width: number;
   height: number;
 } {
   if (maxDpi === 'original') return { width: asset.widthPx, height: asset.heightPx };
   let scale = 0;
   for (const d of placements) {
-    scale = Math.max(scale, mmToPx(d.widthMm, maxDpi) / asset.widthPx, mmToPx(d.heightMm, maxDpi) / asset.heightPx);
+    scale = Math.max(
+      scale,
+      mmToPx(d.widthMm, maxDpi) / asset.widthPx,
+      mmToPx(d.heightMm, maxDpi) / asset.heightPx,
+    );
   }
   if (scale >= 1) return { width: asset.widthPx, height: asset.heightPx };
   return {
@@ -74,7 +86,13 @@ async function embedImage(
   }
   const { rgb, alpha } = splitAlpha(rgba);
   const ctx = doc.context;
-  const base = { Type: 'XObject', Subtype: 'Image', Width: width, Height: height, BitsPerComponent: 8 };
+  const base = {
+    Type: 'XObject',
+    Subtype: 'Image',
+    Width: width,
+    Height: height,
+    BitsPerComponent: 8,
+  };
   let color: Uint8Array = rgb;
   if (opts.color === 'cmyk') {
     if (!deps.toCmyk) throw new Error('CMYK export needs the colour converter');
@@ -95,7 +113,10 @@ async function embedImage(
  * axis points up, so y is flipped), rotate clockwise on the sheet, flip in the design's own
  * axes, scale to the printed size, and centre the unit square.
  */
-export function designMatrix(d: Design, pageHeightPt: number): [number, number, number, number, number, number] {
+export function designMatrix(
+  d: Design,
+  pageHeightPt: number,
+): [number, number, number, number, number, number] {
   const rad = (-d.angleDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
@@ -110,13 +131,22 @@ export function designMatrix(d: Design, pageHeightPt: number): [number, number, 
   return [a, b, c, dd, cx - 0.5 * a - 0.5 * c, cy - 0.5 * b - 0.5 * dd];
 }
 
-function drawDesigns(page: PDFPage, placed: ReadonlyArray<{ design: Design; name: PDFName }>, opts: PdfOptions): void {
+function drawDesigns(
+  page: PDFPage,
+  placed: ReadonlyArray<{ design: Design; name: PDFName }>,
+  opts: PdfOptions,
+): void {
   const { width, height } = page.getSize();
   const ops = [];
   if (opts.mirror) ops.push(pushGraphicsState(), concatTransformationMatrix(-1, 0, 0, 1, width, 0));
   for (const { design, name } of placed) {
     const [a, b, c, d, e, f] = designMatrix(design, height);
-    ops.push(pushGraphicsState(), concatTransformationMatrix(a, b, c, d, e, f), drawObject(name), popGraphicsState());
+    ops.push(
+      pushGraphicsState(),
+      concatTransformationMatrix(a, b, c, d, e, f),
+      drawObject(name),
+      popGraphicsState(),
+    );
   }
   if (opts.mirror) ops.push(popGraphicsState());
   page.pushOperators(...ops);
@@ -150,7 +180,13 @@ export async function buildPdf(
   let done = 0;
   for (const [assetId, placements] of byAsset) {
     const asset = assets.get(assetId) as ImageAsset;
-    const ref = await embedImage(doc, asset, embedSize(asset, placements, opts.pdfMaxDpi), opts, deps);
+    const ref = await embedImage(
+      doc,
+      asset,
+      embedSize(asset, placements, opts.pdfMaxDpi),
+      opts,
+      deps,
+    );
     names.set(assetId, page.node.newXObject('Im', ref));
     deps.onProgress?.(++done, byAsset.size);
   }

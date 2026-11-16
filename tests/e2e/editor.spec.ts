@@ -2,11 +2,27 @@
  * Black-box flows through the editor: what a person does, and what they should see.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { addImages, collectErrors, designs, openApp, selectInList, state, typeField } from './helpers';
+import {
+  addImages,
+  collectErrors,
+  designs,
+  openApp,
+  selectInList,
+  state,
+  typeField,
+} from './helpers';
 import { corners, footprint } from '@/model/geometry';
 
 async function toClient(page: Page, x: number, y: number): Promise<{ x: number; y: number }> {
-  return page.evaluate(([px, py]) => (window as unknown as { __printsheet: { toClient(a: number, b: number): { x: number; y: number } } }).__printsheet.toClient(px ?? 0, py ?? 0), [x, y]);
+  return page.evaluate(
+    ([px, py]) =>
+      (
+        window as unknown as {
+          __printsheet: { toClient(a: number, b: number): { x: number; y: number } };
+        }
+      ).__printsheet.toClient(px ?? 0, py ?? 0),
+    [x, y],
+  );
 }
 
 let errors: string[] = [];
@@ -37,8 +53,14 @@ test('adds an image, trims its empty border and shows its real print size', asyn
   await expect(page.locator('.big-size')).toHaveText('5.1 × 2.5 cm');
 });
 
-test('refuses a fully transparent image and a file that is not an image, with a reason', async ({ page }) => {
-  await page.setInputFiles('#file-input', ['tests/fixtures/out/empty.png', 'tests/fixtures/out/not-an-image.png', 'tests/fixtures/out/f-shape.png']);
+test('refuses a fully transparent image and a file that is not an image, with a reason', async ({
+  page,
+}) => {
+  await page.setInputFiles('#file-input', [
+    'tests/fixtures/out/empty.png',
+    'tests/fixtures/out/not-an-image.png',
+    'tests/fixtures/out/f-shape.png',
+  ]);
   await expect(page.locator('.toast.error')).toContainText(['fully transparent']);
   await expect(page.locator('.toast.error').nth(1)).toContainText('could not be read as an image');
   await expect.poll(async () => (await designs(page)).length).toBe(1);
@@ -55,7 +77,9 @@ test('types an exact size, keeping proportions, and undoes it', async ({ page })
   let [d] = await designs(page);
   expect(d?.widthMm).toBeCloseTo(200, 6);
   expect(d?.heightMm).toBeCloseTo((200 * 344) / 224, 3);
-  await expect(page.locator('.big-size')).toHaveText(`20.0 × ${((200 * 344) / 224 / 10).toFixed(1)} cm`);
+  await expect(page.locator('.big-size')).toHaveText(
+    `20.0 × ${((200 * 344) / 224 / 10).toFixed(1)} cm`,
+  );
   await page.keyboard.press('Escape');
   await page.click('#undo');
   [d] = await designs(page);
@@ -65,7 +89,9 @@ test('types an exact size, keeping proportions, and undoes it', async ({ page })
   expect(d?.widthMm).toBeCloseTo(200, 6);
 });
 
-test('typing a bigger size grows from the top-left corner and stays on the sheet', async ({ page }) => {
+test('typing a bigger size grows from the top-left corner and stays on the sheet', async ({
+  page,
+}) => {
   await addImages(page, ['bordered.png']);
   await typeField(page, '#insp-width', '20');
   const [d] = await designs(page);
@@ -104,7 +130,10 @@ test('rotates, flips, duplicates and deletes from the inspector and keyboard', a
   let [d] = await designs(page);
   expect(d?.angleDeg).toBe(90);
   expect(d?.flipX).toBe(true);
-  await page.locator('#scroller').click({ position: { x: 5, y: 5 } }).catch(() => undefined);
+  await page
+    .locator('#scroller')
+    .click({ position: { x: 5, y: 5 } })
+    .catch(() => undefined);
   await selectInList(page, 'f-shape');
   await page.keyboard.press('Control+d');
   expect(await designs(page)).toHaveLength(2);
@@ -114,7 +143,9 @@ test('rotates, flips, duplicates and deletes from the inspector and keyboard', a
   expect(d?.angleDeg).toBe(90);
 });
 
-test('moves the selection with the arrow keys, one undo step for a burst of presses', async ({ page }) => {
+test('moves the selection with the arrow keys, one undo step for a burst of presses', async ({
+  page,
+}) => {
   await addImages(page, ['f-shape.png']);
   const [before] = await designs(page);
   await page.locator('#scroller').focus();
@@ -146,7 +177,9 @@ test('dragging a design cannot take it past the right edge of the sheet', async 
   await expect(page.locator('.issues')).toHaveCount(0);
 });
 
-test('drags a multi-selection with the mouse: both move, one undo restores both', async ({ page }) => {
+test('drags a multi-selection with the mouse: both move, one undo restores both', async ({
+  page,
+}) => {
   await addImages(page, ['f-shape.png', 'bordered.png']);
   const before = await designs(page);
   const [a] = before;
@@ -163,8 +196,19 @@ test('drags a multi-selection with the mouse: both move, one undo restores both'
     const old = before[i];
     if (!old) throw new Error('missing');
     expect(d.yMm - old.yMm).toBeGreaterThan(30);
-    expect(d.xMm - old.xMm).toBeCloseTo(after[0] && before[0] ? after[0].xMm - before[0].xMm : NaN, 3);
-    const onScreen = await page.evaluate((id) => (window as unknown as { __printsheet: { objectCorners(i: string): Array<{ x: number; y: number }> } }).__printsheet.objectCorners(id), d.id);
+    expect(d.xMm - old.xMm).toBeCloseTo(
+      after[0] && before[0] ? after[0].xMm - before[0].xMm : NaN,
+      3,
+    );
+    const onScreen = await page.evaluate(
+      (id) =>
+        (
+          window as unknown as {
+            __printsheet: { objectCorners(i: string): Array<{ x: number; y: number }> };
+          }
+        ).__printsheet.objectCorners(id),
+      d.id,
+    );
     corners(d).forEach((p, k) => {
       expect(onScreen[k]?.x).toBeCloseTo(p.x, 3);
       expect(onScreen[k]?.y).toBeCloseTo(p.y, 3);
@@ -212,7 +256,9 @@ test('auto-arrange shortens a badly laid out sheet', async ({ page }) => {
   const before = await page.locator('#film-meters').textContent();
   await page.keyboard.press('Escape');
   await page.click('#arrange');
-  await expect.poll(async () => Number(await page.locator('#film-meters').textContent())).toBeLessThan(Number(before));
+  await expect
+    .poll(async () => Number(await page.locator('#film-meters').textContent()))
+    .toBeLessThan(Number(before));
 });
 
 test('aligns several designs to the same left edge', async ({ page }) => {
@@ -290,26 +336,46 @@ test('blocks export while a design hangs past the edge, and says which one', asy
   await addImages(page, ['f-shape.png']);
   await typeField(page, '#insp-width', '70');
   await page.click('#export');
-  await expect(page.locator('#export-dialog .notice.danger')).toContainText('"f-shape" goes past the edge');
+  await expect(page.locator('#export-dialog .notice.danger')).toContainText(
+    '"f-shape" goes past the edge',
+  );
   await expect(page.locator('#export-go')).toBeDisabled();
 });
 
-test('corners on screen match the model for plain, rotated and flipped designs', async ({ page }) => {
+test('corners on screen match the model for plain, rotated and flipped designs', async ({
+  page,
+}) => {
   await addImages(page, ['f-shape.png']);
   await page.keyboard.press('Control+d');
   await page.keyboard.press('Control+d');
   await page.keyboard.press('Control+d');
   const ids = (await designs(page)).map((d) => d.id);
-  const setups: Array<[number, boolean]> = [[0, false], [30, false], [0, true], [30, true]];
+  const setups: Array<[number, boolean]> = [
+    [0, false],
+    [30, false],
+    [0, true],
+    [30, true],
+  ];
   for (const [i, [angle, flip]] of setups.entries()) {
-    await page.locator('.design-item').nth(3 - i).click();
+    await page
+      .locator('.design-item')
+      .nth(3 - i)
+      .click();
     await typeField(page, '#insp-angle', String(angle));
     if (flip) await page.getByRole('button', { name: 'Flip horizontally' }).click();
   }
   for (const id of ids) {
     const d = (await designs(page)).find((x) => x.id === id);
     if (!d) throw new Error('missing');
-    const onScreen = await page.evaluate((x) => (window as unknown as { __printsheet: { objectCorners(i: string): Array<{ x: number; y: number }> } }).__printsheet.objectCorners(x), id);
+    const onScreen = await page.evaluate(
+      (x) =>
+        (
+          window as unknown as {
+            __printsheet: { objectCorners(i: string): Array<{ x: number; y: number }> };
+          }
+        ).__printsheet.objectCorners(x),
+      id,
+    );
     const [tl, tr, br, bl] = corners(d);
     // The image's own top-left pixel lands on the rectangle's top-right corner when flipped.
     const expected = d.flipX ? [tr, tl, bl, br] : [tl, tr, br, bl];

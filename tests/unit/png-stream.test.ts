@@ -45,7 +45,14 @@ describe('encodePng', () => {
     expect(png.height).toBe(1000);
     expect(png.channels).toBe(4);
     expect(png.depth).toBe(8);
-    for (const [x, y] of [[0, 0], [299, 0], [17, 127], [17, 128], [150, 640], [299, 999]] as const) {
+    for (const [x, y] of [
+      [0, 0],
+      [299, 0],
+      [17, 127],
+      [17, 128],
+      [150, 640],
+      [299, 999],
+    ] as const) {
       const i = (y * 300 + x) * 4;
       expect(Array.from(png.data.slice(i, i + 4))).toEqual(pixel(x, y));
     }
@@ -66,13 +73,25 @@ describe('encodePng', () => {
 
   it('rejects a strip of the wrong size', async () => {
     await expect(
-      encodePng({ width: 4, height: 4, dpi: 300, rowsPerStrip: 2, renderStrip: async () => new Uint8ClampedArray(3) }),
+      encodePng({
+        width: 4,
+        height: 4,
+        dpi: 300,
+        rowsPerStrip: 2,
+        renderStrip: async () => new Uint8ClampedArray(3),
+      }),
     ).rejects.toThrow(/strip/);
   });
 
   it('rejects an empty image', async () => {
     await expect(
-      encodePng({ width: 0, height: 4, dpi: 300, rowsPerStrip: 2, renderStrip: async () => new Uint8ClampedArray() }),
+      encodePng({
+        width: 0,
+        height: 4,
+        dpi: 300,
+        rowsPerStrip: 2,
+        renderStrip: async () => new Uint8ClampedArray(),
+      }),
     ).rejects.toThrow(/size/);
   });
 });

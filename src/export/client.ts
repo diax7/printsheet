@@ -41,8 +41,16 @@ export function startExport(
     else finish(new Error(message.message));
   });
   // An error event from a failed worker can carry no message at all.
-  worker.addEventListener('error', (event) => finish(new Error(`The export stopped unexpectedly${event.message ? `: ${event.message}` : ''}. Try again, or try a lower resolution.`)));
-  worker.addEventListener('messageerror', () => finish(new Error('The export could not send its result back. Try again.')));
+  worker.addEventListener('error', (event) =>
+    finish(
+      new Error(
+        `The export stopped unexpectedly${event.message ? `: ${event.message}` : ''}. Try again, or try a lower resolution.`,
+      ),
+    ),
+  );
+  worker.addEventListener('messageerror', () =>
+    finish(new Error('The export could not send its result back. Try again.')),
+  );
   worker.postMessage(request);
   return { result, cancel: () => finish(new ExportCancelled()) };
 }

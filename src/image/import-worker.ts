@@ -36,20 +36,30 @@ export const MAX_IMPORT_AREA = 100_000_000;
 
 async function sha256(blob: Blob): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
-  return Array.from(new Uint8Array(digest).subarray(0, 12), (b) => b.toString(16).padStart(2, '0')).join('');
+  return Array.from(new Uint8Array(digest).subarray(0, 12), (b) =>
+    b.toString(16).padStart(2, '0'),
+  ).join('');
 }
 
-async function importOne(file: Blob, name: string): Promise<Omit<Extract<ImportResponse, { ok: true }>, 'id' | 'ok'>> {
+async function importOne(
+  file: Blob,
+  name: string,
+): Promise<Omit<Extract<ImportResponse, { ok: true }>, 'id' | 'ok'>> {
   let bitmap: ImageBitmap;
   try {
-    bitmap = await createImageBitmap(file, { premultiplyAlpha: 'none', colorSpaceConversion: 'default' });
+    bitmap = await createImageBitmap(file, {
+      premultiplyAlpha: 'none',
+      colorSpaceConversion: 'default',
+    });
   } catch {
     throw new Error(`"${name}" could not be read as an image. Use a PNG, JPG or WebP file.`);
   }
   try {
     const { width, height } = bitmap;
     if (width > MAX_IMPORT_SIDE || height > MAX_IMPORT_SIDE || width * height > MAX_IMPORT_AREA) {
-      throw new Error(`"${name}" is ${width} × ${height} px, larger than this tool can handle (at most ${MAX_IMPORT_SIDE} px on a side and 100 megapixels). Make it smaller and try again.`);
+      throw new Error(
+        `"${name}" is ${width} × ${height} px, larger than this tool can handle (at most ${MAX_IMPORT_SIDE} px on a side and 100 megapixels). Make it smaller and try again.`,
+      );
     }
     const full = new OffscreenCanvas(width, height);
     const ctx = full.getContext('2d', { willReadFrequently: true });
@@ -82,6 +92,10 @@ self.addEventListener('message', (event: MessageEvent<ImportRequest>) => {
   importOne(file, name).then(
     (result) => self.postMessage({ id, ok: true, ...result } satisfies ImportResponse),
     (error: unknown) =>
-      self.postMessage({ id, ok: false, message: error instanceof Error ? error.message : String(error) } satisfies ImportResponse),
+      self.postMessage({
+        id,
+        ok: false,
+        message: error instanceof Error ? error.message : String(error),
+      } satisfies ImportResponse),
   );
 });

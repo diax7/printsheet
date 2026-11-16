@@ -51,10 +51,17 @@ function assertValidLayout(s: Sheet): void {
 
 describe('autoArrange', () => {
   it('packs designs in rows inside the width with the cutting gap', () => {
-    const s = sheet([design('a', 200, 100), design('b', 200, 50), design('c', 200, 80), design('d', 300, 40)]);
+    const s = sheet([
+      design('a', 200, 100),
+      design('b', 200, 50),
+      design('c', 200, 80),
+      design('d', 300, 40),
+    ]);
     const out = autoArrange(s, 'all', { allowRotate: false });
     assertValidLayout(out);
-    expect(contentLengthMm(out.designs)).toBeLessThanOrEqual(contentLengthMm(stackVertically(s).designs));
+    expect(contentLengthMm(out.designs)).toBeLessThanOrEqual(
+      contentLengthMm(stackVertically(s).designs),
+    );
   });
 
   it('starts at the top-left corner', () => {

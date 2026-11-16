@@ -24,8 +24,12 @@ function getWorker(): Worker {
     created.terminate();
     worker = null;
   };
-  created.addEventListener('error', (event) => fail(`The image reader stopped: ${event.message || 'unknown error'}`));
-  created.addEventListener('messageerror', () => fail('The image reader could not receive the file.'));
+  created.addEventListener('error', (event) =>
+    fail(`The image reader stopped: ${event.message || 'unknown error'}`),
+  );
+  created.addEventListener('messageerror', () =>
+    fail('The image reader could not receive the file.'),
+  );
   worker = created;
   return created;
 }

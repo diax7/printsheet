@@ -35,13 +35,23 @@ function sizeOf(d: Design): Size {
 }
 
 /** Place `items` one by one around `fixed`; returns the placed designs in input order. */
-function fill(items: readonly Design[], fixed: readonly Design[], sheet: Sheet, rotate: boolean): Design[] {
+function fill(
+  items: readonly Design[],
+  fixed: readonly Design[],
+  sheet: Sheet,
+  rotate: boolean,
+): Design[] {
   const { sheetWidthMm: width, gapMm: gap } = sheet.settings;
   const packer = new Packer(width, gap, fixed.map(footprint));
   let lowest = Math.max(0, ...fixed.map((d) => footprint(d).maxY + gap));
   const order = items
     .map((d, index) => ({ d, index, size: sizeOf(d) }))
-    .toSorted((a, b) => Math.max(b.size.w, b.size.h) - Math.max(a.size.w, a.size.h) || b.size.h - a.size.h || a.index - b.index);
+    .toSorted(
+      (a, b) =>
+        Math.max(b.size.w, b.size.h) - Math.max(a.size.w, a.size.h) ||
+        b.size.h - a.size.h ||
+        a.index - b.index,
+    );
   const placed = new Map<number, Design>();
   for (const { d, index } of order) {
     const options = rotate ? [d, { ...d, angleDeg: normalizeAngle(d.angleDeg + 90) }] : [d];
@@ -50,7 +60,11 @@ function fill(items: readonly Design[], fixed: readonly Design[], sheet: Sheet, 
       const size = sizeOf(option);
       const spot = packer.find(size.w, size.h);
       if (!spot) continue;
-      if (!best || spot.maxY < best.spot.maxY - EPS || (Math.abs(spot.maxY - best.spot.maxY) < EPS && spot.minX < best.spot.minX)) {
+      if (
+        !best ||
+        spot.maxY < best.spot.maxY - EPS ||
+        (Math.abs(spot.maxY - best.spot.maxY) < EPS && spot.minX < best.spot.minX)
+      ) {
         best = { design: option, spot };
       }
     }
@@ -71,7 +85,11 @@ function fill(items: readonly Design[], fixed: readonly Design[], sheet: Sheet, 
  * Pack the chosen designs to save film. With rotation allowed, both the rotated and unrotated
  * packings are tried and the shorter one wins, so allowing rotation never makes it longer.
  */
-export function autoArrange(sheet: Sheet, ids: readonly string[] | 'all', options: ArrangeOptions): Sheet {
+export function autoArrange(
+  sheet: Sheet,
+  ids: readonly string[] | 'all',
+  options: ArrangeOptions,
+): Sheet {
   const wanted = ids === 'all' ? null : new Set(ids);
   const isMoving = (d: Design): boolean => !d.locked && (wanted === null || wanted.has(d.id));
   const moving = sheet.designs.filter(isMoving);
@@ -105,7 +123,14 @@ export function placeCopies(
 ): { sheet: Sheet; newIds: string[] } {
   const original = sheet.designs.find((d) => d.id === id);
   if (!original || count < 1) return { sheet, newIds: [] };
-  const copies = Array.from({ length: Math.min(count, MAX_COPIES) }, () => ({ ...original, id: newId(), locked: false }));
+  const copies = Array.from({ length: Math.min(count, MAX_COPIES) }, () => ({
+    ...original,
+    id: newId(),
+    locked: false,
+  }));
   const placed = fill(copies, sheet.designs, sheet, false);
-  return { sheet: { ...sheet, designs: [...sheet.designs, ...placed] }, newIds: placed.map((d) => d.id) };
+  return {
+    sheet: { ...sheet, designs: [...sheet.designs, ...placed] },
+    newIds: placed.map((d) => d.id),
+  };
 }

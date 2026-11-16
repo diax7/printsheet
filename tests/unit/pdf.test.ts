@@ -7,7 +7,13 @@ import { buildPdf, type PixelSource } from '@/export/pdf';
 import { createCmykConverter } from '@/export/cmyk';
 import { corners } from '@/model/geometry';
 import { mmToPt } from '@/model/units';
-import { DEFAULT_SETTINGS, type Design, type ExportOptions, type ImageAsset, type Sheet } from '@/model/types';
+import {
+  DEFAULT_SETTINGS,
+  type Design,
+  type ExportOptions,
+  type ImageAsset,
+  type Sheet,
+} from '@/model/types';
 
 function pngBytes(w: number, h: number, alpha = 255): Uint8Array {
   const data = new Uint8Array(w * h * 4);
@@ -16,7 +22,16 @@ function pngBytes(w: number, h: number, alpha = 255): Uint8Array {
 }
 
 function asset(id: string, w = 40, h = 20, hasTransparency = true): ImageAsset {
-  return { id, name: `${id}.png`, blob: new Blob([new Uint8Array(pngBytes(w, h, hasTransparency ? 128 : 255))], { type: 'image/png' }), widthPx: w, heightPx: h, hasTransparency };
+  return {
+    id,
+    name: `${id}.png`,
+    blob: new Blob([new Uint8Array(pngBytes(w, h, hasTransparency ? 128 : 255))], {
+      type: 'image/png',
+    }),
+    widthPx: w,
+    heightPx: h,
+    hasTransparency,
+  };
 }
 
 function design(id: string, over: Partial<Design> = {}): Design {
@@ -45,7 +60,8 @@ const nodePixels: PixelSource = async (a, width, height) => {
     for (let x = 0; x < width; x++) {
       const sx = Math.min(png.width - 1, Math.floor((x * png.width) / width));
       const sy = Math.min(png.height - 1, Math.floor((y * png.height) / height));
-      for (let c = 0; c < 4; c++) out[(y * width + x) * 4 + c] = src[(sy * png.width + sx) * 4 + c] ?? 0;
+      for (let c = 0; c < 4; c++)
+        out[(y * width + x) * 4 + c] = src[(sy * png.width + sx) * 4 + c] ?? 0;
     }
   }
   return out;
@@ -59,7 +75,10 @@ const OPTS: Pick<ExportOptions, 'color' | 'pdfMaxDpi' | 'mirror' | 'fileName'> =
 };
 
 function sheet(designs: Design[], over: Partial<Sheet['settings']> = {}): Sheet {
-  return { designs, settings: { ...DEFAULT_SETTINGS, lengthMode: 'fixed', fixedLengthMm: 1000, ...over } };
+  return {
+    designs,
+    settings: { ...DEFAULT_SETTINGS, lengthMode: 'fixed', fixedLengthMm: 1000, ...over },
+  };
 }
 
 async function build(s: Sheet, assets: ImageAsset[], opts: Partial<typeof OPTS> = {}) {
@@ -100,7 +119,9 @@ function matrices(doc: PDFDocument): number[][] {
       return Buffer.from(filter ? inflateSync(s.contents) : s.contents).toString('latin1');
     })
     .join('\n');
-  return [...text.matchAll(/((?:-?[\d.]+\s+){6})cm/g)].map((m) => (m[1] ?? '').trim().split(/\s+/).map(Number));
+  return [...text.matchAll(/((?:-?[\d.]+\s+){6})cm/g)].map((m) =>
+    (m[1] ?? '').trim().split(/\s+/).map(Number),
+  );
 }
 
 /** Map a point of the image's unit square through a PDF matrix. */
@@ -129,11 +150,17 @@ function combined(ms: number[][]): number[] {
  * the sheet's top-left: the unit square's v = 1 edge is the image's first row.
  */
 function landedCorners(m: number[], pageHeightPt: number): Array<{ x: number; y: number }> {
-  const toMm = (p: { x: number; y: number }) => ({ x: (p.x * 25.4) / 72, y: ((pageHeightPt - p.y) * 25.4) / 72 });
+  const toMm = (p: { x: number; y: number }) => ({
+    x: (p.x * 25.4) / 72,
+    y: ((pageHeightPt - p.y) * 25.4) / 72,
+  });
   return [apply(m, 0, 1), apply(m, 1, 1), apply(m, 1, 0), apply(m, 0, 0)].map(toMm);
 }
 
-function expectCorners(actual: Array<{ x: number; y: number }>, expected: Array<{ x: number; y: number }>): void {
+function expectCorners(
+  actual: Array<{ x: number; y: number }>,
+  expected: Array<{ x: number; y: number }>,
+): void {
   actual.forEach((p, i) => {
     expect(p.x).toBeCloseTo(expected[i]?.x ?? NaN, 3);
     expect(p.y).toBeCloseTo(expected[i]?.y ?? NaN, 3);
@@ -150,7 +177,11 @@ describe('buildPdf', () => {
   });
 
   it('embeds an image once however many copies are placed, and skips unused images', async () => {
-    const s = sheet([design('d1'), design('d2', { xMm: 300 }), design('d3', { assetId: 'a2', xMm: 450 })]);
+    const s = sheet([
+      design('d1'),
+      design('d2', { xMm: 300 }),
+      design('d3', { assetId: 'a2', xMm: 450 }),
+    ]);
     const doc = await build(s, [asset('a1'), asset('a2'), asset('unused')]);
     expect(images(doc).size).toBe(2);
     expect(matrices(doc)).toHaveLength(3);
@@ -161,8 +192,15 @@ describe('buildPdf', () => {
     const doc = await build(s, [asset('a1'), asset('a2')]);
     const page = doc.getPages()[0];
     const contents = lookup(doc, page?.node.get(PDFName.of('Contents')));
-    const parts = contents instanceof PDFRawStream ? [contents] : (contents as unknown as { asArray(): PDFObject[] }).asArray().map((r) => lookup(doc, r) as PDFRawStream);
-    const text = parts.map((p) => Buffer.from(inflateSync(p.contents)).toString('latin1')).join('\n');
+    const parts =
+      contents instanceof PDFRawStream
+        ? [contents]
+        : (contents as unknown as { asArray(): PDFObject[] })
+            .asArray()
+            .map((r) => lookup(doc, r) as PDFRawStream);
+    const text = parts
+      .map((p) => Buffer.from(inflateSync(p.contents)).toString('latin1'))
+      .join('\n');
     const drawn = [...text.matchAll(/\/(\S+)\s+Do/g)].map((m) => `/${m[1]}`);
     expect(drawn).toHaveLength(2);
     expect(drawn.toSorted()).toEqual([...images(doc).keys()].toSorted());
@@ -189,21 +227,30 @@ describe('buildPdf', () => {
     const d = design('d1', { flipX: true, angleDeg: 30, xMm: 200, yMm: 300 });
     const doc = await build(sheet([d]), [asset('a1')]);
     const [tl, tr, br, bl] = corners(d);
-    expectCorners(landedCorners(matrices(doc)[0] ?? [], mmToPt(1000)), [tr, tl, bl, br].map((p) => p ?? { x: 0, y: 0 }));
+    expectCorners(
+      landedCorners(matrices(doc)[0] ?? [], mmToPt(1000)),
+      [tr, tl, bl, br].map((p) => p ?? { x: 0, y: 0 }),
+    );
   });
 
   it('flips a design vertically around its own centre', async () => {
     const d = design('d1', { flipY: true });
     const doc = await build(sheet([d]), [asset('a1')]);
     const [tl, tr, br, bl] = corners(d);
-    expectCorners(landedCorners(matrices(doc)[0] ?? [], mmToPt(1000)), [bl, br, tr, tl].map((p) => p ?? { x: 0, y: 0 }));
+    expectCorners(
+      landedCorners(matrices(doc)[0] ?? [], mmToPt(1000)),
+      [bl, br, tr, tl].map((p) => p ?? { x: 0, y: 0 }),
+    );
   });
 
   it('mirrors the whole sheet left to right', async () => {
     const d = design('d1', { angleDeg: 30, xMm: 200, yMm: 300 });
     const doc = await build(sheet([d], { sheetWidthMm: 580 }), [asset('a1')], { mirror: true });
     const landed = landedCorners(combined(matrices(doc)), mmToPt(1000));
-    expectCorners(landed, corners(d).map((p) => ({ x: 580 - p.x, y: p.y })));
+    expectCorners(
+      landed,
+      corners(d).map((p) => ({ x: 580 - p.x, y: p.y })),
+    );
   });
 
   it('writes RGB pixels with a soft mask for transparency', async () => {
@@ -226,7 +273,10 @@ describe('buildPdf', () => {
 
   it('reduces image resolution to the chosen limit at the largest placed size', async () => {
     const big = asset('a1', 3000, 1500);
-    const s = sheet([design('d1', { widthMm: 100, heightMm: 50 }), design('d2', { widthMm: 50, heightMm: 25, xMm: 300 })]);
+    const s = sheet([
+      design('d1', { widthMm: 100, heightMm: 50 }),
+      design('d2', { widthMm: 50, heightMm: 25, xMm: 300 }),
+    ]);
     const map = new Map([[big.id, big]]);
     const bytes = await buildPdf(s, map, { ...OPTS, pdfMaxDpi: 300 }, { pixels: nodePixels });
     const [img] = [...images(await PDFDocument.load(bytes, { updateMetadata: false })).values()];
@@ -244,7 +294,12 @@ describe('buildPdf', () => {
     const profile = new Uint8Array(readFileSync('src/assets/cmyk-profile.icc'));
     const toCmyk = await createCmykConverter(profile);
     const map = new Map([['a1', asset('a1', 4, 2)]]);
-    const bytes = await buildPdf(sheet([design('d1')]), map, { ...OPTS, color: 'cmyk' }, { pixels: nodePixels, toCmyk });
+    const bytes = await buildPdf(
+      sheet([design('d1')]),
+      map,
+      { ...OPTS, color: 'cmyk' },
+      { pixels: nodePixels, toCmyk },
+    );
     const doc = await PDFDocument.load(bytes, { updateMetadata: false });
     const [img] = [...images(doc).values()];
     expect(img?.dict.get(PDFName.of('ColorSpace'))).toEqual(PDFName.of('DeviceCMYK'));
@@ -256,13 +311,15 @@ describe('buildPdf', () => {
 
   it('refuses CMYK without a converter', async () => {
     const map = new Map([['a1', asset('a1')]]);
-    await expect(buildPdf(sheet([design('d1')]), map, { ...OPTS, color: 'cmyk' }, { pixels: nodePixels })).rejects.toThrow(
-      /CMYK/,
-    );
+    await expect(
+      buildPdf(sheet([design('d1')]), map, { ...OPTS, color: 'cmyk' }, { pixels: nodePixels }),
+    ).rejects.toThrow(/CMYK/);
   });
 
   it('refuses a design whose image is missing', async () => {
-    await expect(buildPdf(sheet([design('d1')]), new Map(), OPTS, { pixels: nodePixels })).rejects.toThrow(/missing/);
+    await expect(
+      buildPdf(sheet([design('d1')]), new Map(), OPTS, { pixels: nodePixels }),
+    ).rejects.toThrow(/missing/);
   });
 
   it('records the title and the producing app', async () => {

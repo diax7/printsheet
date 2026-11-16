@@ -83,8 +83,10 @@ function validateDesign(v: unknown, index: number, assetIds: ReadonlySet<string>
 
 /** A checked copy of the sheet. Every design must use one of `assetIds`; ids must be unique. */
 export function validateSheet(v: unknown, assetIds: ReadonlySet<string>): Sheet {
-  if (!isRecord(v) || !Array.isArray(v['designs'])) throw new InvalidSheetError('designs are missing');
-  if (v['designs'].length > MAX_DESIGNS) throw new InvalidSheetError(`more than ${MAX_DESIGNS} designs`);
+  if (!isRecord(v) || !Array.isArray(v['designs']))
+    throw new InvalidSheetError('designs are missing');
+  if (v['designs'].length > MAX_DESIGNS)
+    throw new InvalidSheetError(`more than ${MAX_DESIGNS} designs`);
   const designs = v['designs'].map((d, i) => validateDesign(d, i, assetIds));
   if (new Set(designs.map((d) => d.id)).size !== designs.length) {
     throw new InvalidSheetError('two designs share an id');

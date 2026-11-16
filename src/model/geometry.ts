@@ -1,10 +1,4 @@
-import {
-  PLACEMENT_DPI,
-  type Design,
-  type ImageAsset,
-  type Point,
-  type Sheet,
-} from '@/model/types';
+import { PLACEMENT_DPI, type Design, type ImageAsset, type Point, type Sheet } from '@/model/types';
 import { MM_PER_INCH, pxToMm } from '@/model/units';
 
 export interface Box {
@@ -131,7 +125,8 @@ function pointSegmentDistance(p: Point, s1: Point, s2: Point): number {
   const dx = s2.x - s1.x;
   const dy = s2.y - s1.y;
   const lenSq = dx * dx + dy * dy;
-  const t = lenSq === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - s1.x) * dx + (p.y - s1.y) * dy) / lenSq));
+  const t =
+    lenSq === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - s1.x) * dx + (p.y - s1.y) * dy) / lenSq));
   return Math.hypot(p.x - (s1.x + t * dx), p.y - (s1.y + t * dy));
 }
 

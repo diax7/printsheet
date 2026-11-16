@@ -73,7 +73,11 @@ function physicalSize(dpi: number): Uint8Array {
 }
 
 /** Prefix every row with filter type 0 ("none"), as PNG requires. */
-function filterRows(pixels: Uint8ClampedArray, width: number, rows: number): Uint8Array<ArrayBuffer> {
+function filterRows(
+  pixels: Uint8ClampedArray,
+  width: number,
+  rows: number,
+): Uint8Array<ArrayBuffer> {
   const stride = width * 4;
   const out = new Uint8Array(rows * (stride + 1));
   for (let r = 0; r < rows; r++) {
@@ -83,7 +87,9 @@ function filterRows(pixels: Uint8ClampedArray, width: number, rows: number): Uin
 }
 
 /** Collects compressed bytes and cuts them into IDAT chunks. */
-async function collectIdat(readable: ReadableStream<Uint8Array>): Promise<Uint8Array<ArrayBuffer>[]> {
+async function collectIdat(
+  readable: ReadableStream<Uint8Array>,
+): Promise<Uint8Array<ArrayBuffer>[]> {
   const chunks: Uint8Array<ArrayBuffer>[] = [];
   let pending: Uint8Array[] = [];
   let pendingBytes = 0;
@@ -125,7 +131,9 @@ export async function encodePng(options: EncodePngOptions): Promise<Blob> {
       const rows = Math.min(rowsPerStrip, height - y0);
       const pixels = await renderStrip(y0, rows);
       if (pixels.length !== width * rows * 4) {
-        throw new Error(`Rendered strip at row ${y0} has ${pixels.length} bytes, expected ${width * rows * 4}`);
+        throw new Error(
+          `Rendered strip at row ${y0} has ${pixels.length} bytes, expected ${width * rows * 4}`,
+        );
       }
       await writer.write(filterRows(pixels, width, rows));
       onProgress?.(y0 + rows, height);
@@ -137,7 +145,11 @@ export async function encodePng(options: EncodePngOptions): Promise<Blob> {
     throw error;
   }
 
-  const parts: BlobPart[] = [SIGNATURE, chunk('IHDR', header(width, height)), chunk('pHYs', physicalSize(dpi))];
+  const parts: BlobPart[] = [
+    SIGNATURE,
+    chunk('IHDR', header(width, height)),
+    chunk('pHYs', physicalSize(dpi)),
+  ];
   parts.push(...(await idat), chunk('IEND', new Uint8Array()));
   return new Blob(parts, { type: 'image/png' });
 }

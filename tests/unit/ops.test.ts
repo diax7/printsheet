@@ -142,7 +142,9 @@ describe('moveOntoSheet', () => {
   });
 
   it('shrinks a rotated design by its footprint', () => {
-    const s = moveOntoSheet(sheet([design('d1', { widthMm: 700, heightMm: 100, angleDeg: 30 })]), ['d1']);
+    const s = moveOntoSheet(sheet([design('d1', { widthMm: 700, heightMm: 100, angleDeg: 30 })]), [
+      'd1',
+    ]);
     const box = footprint(s.designs[0] as Design);
     expect(box.maxX - box.minX).toBeCloseTo(580, 6);
     expect(box.minX).toBeCloseTo(0, 6);

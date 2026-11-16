@@ -29,7 +29,10 @@ interface AssetEntry {
   size: number;
 }
 
-export async function serializeProject(sheet: Sheet, assets: ReadonlyMap<string, ImageAsset>): Promise<Blob> {
+export async function serializeProject(
+  sheet: Sheet,
+  assets: ReadonlyMap<string, ImageAsset>,
+): Promise<Blob> {
   const used = [...new Set(sheet.designs.map((d) => d.assetId))];
   const entries: AssetEntry[] = [];
   const blobs: Blob[] = [];
@@ -49,7 +52,9 @@ export async function serializeProject(sheet: Sheet, assets: ReadonlyMap<string,
     blobs.push(asset.blob);
     offset += asset.blob.size;
   }
-  const header = new TextEncoder().encode(JSON.stringify({ version: PROJECT_VERSION, sheet, assets: entries }));
+  const header = new TextEncoder().encode(
+    JSON.stringify({ version: PROJECT_VERSION, sheet, assets: entries }),
+  );
   const length = new Uint8Array(4);
   new DataView(length.buffer).setUint32(0, header.length);
   return new Blob([new TextEncoder().encode(PROJECT_MAGIC), length, header, ...blobs], {
@@ -79,17 +84,30 @@ function int(n: unknown, max: number): n is number {
 function checkEntry(v: unknown, dataSize: number): AssetEntry {
   if (!isRecord(v)) throw damaged('image list');
   const { id, name, widthPx, heightPx, hasTransparency, offset, size } = v;
-  if (typeof id !== 'string' || id.length === 0 || typeof name !== 'string' || typeof hasTransparency !== 'boolean') {
+  if (
+    typeof id !== 'string' ||
+    id.length === 0 ||
+    typeof name !== 'string' ||
+    typeof hasTransparency !== 'boolean'
+  ) {
     throw damaged('image details');
   }
-  if (!int(widthPx, MAX_IMAGE_SIDE) || !int(heightPx, MAX_IMAGE_SIDE) || widthPx === 0 || heightPx === 0) {
+  if (
+    !int(widthPx, MAX_IMAGE_SIDE) ||
+    !int(heightPx, MAX_IMAGE_SIDE) ||
+    widthPx === 0 ||
+    heightPx === 0
+  ) {
     throw damaged('image size');
   }
-  if (!int(offset, dataSize) || !int(size, dataSize) || offset + size > dataSize) throw damaged('image position');
+  if (!int(offset, dataSize) || !int(size, dataSize) || offset + size > dataSize)
+    throw damaged('image position');
   return { id, name, widthPx, heightPx, hasTransparency, offset, size };
 }
 
-export async function parseProject(file: Blob): Promise<{ sheet: Sheet; assets: Map<string, ImageAsset> }> {
+export async function parseProject(
+  file: Blob,
+): Promise<{ sheet: Sheet; assets: Map<string, ImageAsset> }> {
   const notProject = new ProjectFileError('This file is not a PrintSheet project.');
   if (file.size < 12) throw file.size >= 8 ? damaged('too short') : notProject;
   const start = new Uint8Array(await file.slice(0, 12).arrayBuffer());
@@ -99,14 +117,18 @@ export async function parseProject(file: Blob): Promise<{ sheet: Sheet; assets: 
 
   let header: unknown;
   try {
-    header = JSON.parse(new TextDecoder().decode(await file.slice(12, 12 + headerLength).arrayBuffer()));
+    header = JSON.parse(
+      new TextDecoder().decode(await file.slice(12, 12 + headerLength).arrayBuffer()),
+    );
   } catch {
     throw damaged('header');
   }
   if (!isRecord(header)) throw damaged('header');
   if (typeof header['version'] !== 'number') throw damaged('version');
   if (header['version'] > PROJECT_VERSION) {
-    throw new ProjectFileError('This project was made by a newer version of PrintSheet. Reload the page to update.');
+    throw new ProjectFileError(
+      'This project was made by a newer version of PrintSheet. Reload the page to update.',
+    );
   }
   if (!Array.isArray(header['assets'])) throw damaged('image list');
 

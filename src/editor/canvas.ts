@@ -12,7 +12,15 @@
  *  - Multi-selections only move. Single designs scale uniformly from the corners and rotate.
  *  - Selection events caused by our own sync are ignored (`syncing` guard).
  */
-import { ActiveSelection, Canvas, FabricImage, Point, util, type FabricObject, type TMat2D } from 'fabric';
+import {
+  ActiveSelection,
+  Canvas,
+  FabricImage,
+  Point,
+  util,
+  type FabricObject,
+  type TMat2D,
+} from 'fabric';
 import { corners, footprint, sheetLengthMm, contentLengthMm, type Box } from '@/model/geometry';
 import { normalizeAngle, updateDesigns } from '@/model/ops';
 import { formatCm } from '@/model/units';
@@ -54,7 +62,10 @@ interface Guide {
 /** How much of the sheet the scroll area shows: the sheet plus room to drag designs below. */
 function viewLengthMm(sheet: Sheet): number {
   const content = contentLengthMm(sheet.designs);
-  const base = sheet.settings.lengthMode === 'fixed' ? Math.max(sheet.settings.fixedLengthMm, content) : content;
+  const base =
+    sheet.settings.lengthMode === 'fixed'
+      ? Math.max(sheet.settings.fixedLengthMm, content)
+      : content;
   return Math.max(base + 300, 600);
 }
 
@@ -95,12 +106,17 @@ function placeholder(): HTMLCanvasElement {
   return c;
 }
 
-export function mountCanvas(store: Store, prefs: () => Prefs, onPreviewError: (name: string) => void, elements: {
-  scroller: HTMLElement;
-  viewport: HTMLElement;
-  spacer: HTMLElement;
-  canvasEl: HTMLCanvasElement;
-}): CanvasView {
+export function mountCanvas(
+  store: Store,
+  prefs: () => Prefs,
+  onPreviewError: (name: string) => void,
+  elements: {
+    scroller: HTMLElement;
+    viewport: HTMLElement;
+    spacer: HTMLElement;
+    canvasEl: HTMLCanvasElement;
+  },
+): CanvasView {
   const { scroller, viewport, spacer, canvasEl } = elements;
   const canvas = new Canvas(canvasEl, {
     selection: true,
@@ -126,13 +142,22 @@ export function mountCanvas(store: Store, prefs: () => Prefs, onPreviewError: (n
 
   function originX(sheet: Sheet): number {
     const sheetPx = sheet.settings.sheetWidthMm * scale();
-    return sheetPx + 2 * MARGIN_PX < scroller.clientWidth ? (scroller.clientWidth - sheetPx) / 2 : MARGIN_PX;
+    return sheetPx + 2 * MARGIN_PX < scroller.clientWidth
+      ? (scroller.clientWidth - sheetPx) / 2
+      : MARGIN_PX;
   }
 
   function updateViewport(): void {
     const sheet = store.get().sheet;
     const s = scale();
-    canvas.setViewportTransform([s, 0, 0, s, originX(sheet) - scroller.scrollLeft, MARGIN_PX - scroller.scrollTop]);
+    canvas.setViewportTransform([
+      s,
+      0,
+      0,
+      s,
+      originX(sheet) - scroller.scrollLeft,
+      MARGIN_PX - scroller.scrollTop,
+    ]);
     for (const fn of viewListeners) fn();
   }
 
@@ -209,11 +234,16 @@ export function mountCanvas(store: Store, prefs: () => Prefs, onPreviewError: (n
   }
 
   function activeIds(): string[] {
-    return canvas.getActiveObjects().map((o) => (o as DesignObject).designId ?? '').filter(Boolean);
+    return canvas
+      .getActiveObjects()
+      .map((o) => (o as DesignObject).designId ?? '')
+      .filter(Boolean);
   }
 
   function selectObjects(ids: readonly string[]): void {
-    const selected = ids.map((id) => objects.get(id)).filter((o): o is DesignObject => o !== undefined);
+    const selected = ids
+      .map((id) => objects.get(id))
+      .filter((o): o is DesignObject => o !== undefined);
     canvas.discardActiveObject();
     if (selected.length === 1) {
       canvas.setActiveObject(selected[0] as DesignObject);
@@ -341,14 +371,19 @@ export function mountCanvas(store: Store, prefs: () => Prefs, onPreviewError: (n
     const box = sceneBox(target);
     guides = [];
 
-    const xs = [0, sheet.settings.sheetWidthMm, ...others.flatMap((o) => [o.minX, o.maxX, o.minX - gap, o.maxX + gap])];
+    const xs = [
+      0,
+      sheet.settings.sheetWidthMm,
+      ...others.flatMap((o) => [o.minX, o.maxX, o.minX - gap, o.maxX + gap]),
+    ];
     const ys = [0, ...others.flatMap((o) => [o.minY, o.maxY, o.minY - gap, o.maxY + gap])];
     const snap = (edges: number[], candidates: number[]): { delta: number; at: number } | null => {
       let best: { delta: number; at: number } | null = null;
       for (const edge of edges) {
         for (const c of candidates) {
           const delta = c - edge;
-          if (Math.abs(delta) <= tolerance && (!best || Math.abs(delta) < Math.abs(best.delta))) best = { delta, at: c };
+          if (Math.abs(delta) <= tolerance && (!best || Math.abs(delta) < Math.abs(best.delta)))
+            best = { delta, at: c };
         }
       }
       return best;
@@ -377,7 +412,8 @@ export function mountCanvas(store: Store, prefs: () => Prefs, onPreviewError: (n
     // Read the result now, commit just after Fabric is done. Events we caused are ignored.
     if (syncing) return;
     const patches = gesturePatches();
-    if (patches?.size) queueMicrotask(() => store.commit(updateDesigns(store.get().sheet, patches)));
+    if (patches?.size)
+      queueMicrotask(() => store.commit(updateDesigns(store.get().sheet, patches)));
   });
   canvas.on('mouse:up', () => {
     if (guides.length) {
@@ -450,11 +486,13 @@ export function mountCanvas(store: Store, prefs: () => Prefs, onPreviewError: (n
       const lastRow = Math.ceil((h - y0) / cell);
       const cols = Math.ceil(sheetW / cell);
       for (let r = firstRow; r <= lastRow; r++) {
-        for (let c = r % 2; c < cols; c += 2) ctx.fillRect(x0 + c * cell, y0 + r * cell, cell, cell);
+        for (let c = r % 2; c < cols; c += 2)
+          ctx.fillRect(x0 + c * cell, y0 + r * cell, cell, cell);
       }
       ctx.restore();
     } else {
-      ctx.fillStyle = p.background === 'white' ? '#ffffff' : p.background === 'black' ? '#000000' : p.customColor;
+      ctx.fillStyle =
+        p.background === 'white' ? '#ffffff' : p.background === 'black' ? '#000000' : p.customColor;
       ctx.fillRect(x0, y0, sheetW, filmLength * s);
     }
 
@@ -465,7 +503,13 @@ export function mountCanvas(store: Store, prefs: () => Prefs, onPreviewError: (n
       ctx.clip();
       const dark = p.background === 'black';
       for (let mm = 10; mm < sheet.settings.sheetWidthMm; mm += 10) {
-        ctx.strokeStyle = dark ? (mm % 50 ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.25)') : mm % 50 ? 'rgba(0,80,110,0.12)' : 'rgba(0,80,110,0.28)';
+        ctx.strokeStyle = dark
+          ? mm % 50
+            ? 'rgba(255,255,255,0.12)'
+            : 'rgba(255,255,255,0.25)'
+          : mm % 50
+            ? 'rgba(0,80,110,0.12)'
+            : 'rgba(0,80,110,0.28)';
         ctx.beginPath();
         ctx.moveTo(Math.round(x0 + mm * s) + 0.5, Math.max(y0, 0));
         ctx.lineTo(Math.round(x0 + mm * s) + 0.5, Math.min(y0 + filmLength * s, h));
@@ -474,7 +518,13 @@ export function mountCanvas(store: Store, prefs: () => Prefs, onPreviewError: (n
       for (let mm = 10; mm < filmLength; mm += 10) {
         const y = y0 + mm * s;
         if (y < 0 || y > h) continue;
-        ctx.strokeStyle = dark ? (mm % 50 ? 'rgba(255,255,255,0.12)' : 'rgba(255,255,255,0.25)') : mm % 50 ? 'rgba(0,80,110,0.12)' : 'rgba(0,80,110,0.28)';
+        ctx.strokeStyle = dark
+          ? mm % 50
+            ? 'rgba(255,255,255,0.12)'
+            : 'rgba(255,255,255,0.25)'
+          : mm % 50
+            ? 'rgba(0,80,110,0.12)'
+            : 'rgba(0,80,110,0.28)';
         ctx.beginPath();
         ctx.moveTo(x0, Math.round(y) + 0.5);
         ctx.lineTo(x0 + sheetW, Math.round(y) + 0.5);
@@ -609,14 +659,22 @@ export function mountCanvas(store: Store, prefs: () => Prefs, onPreviewError: (n
       if (!(event.ctrlKey || event.metaKey)) return;
       event.preventDefault();
       const rect = scroller.getBoundingClientRect();
-      setZoom(zoom * Math.exp(-event.deltaY * 0.0015), { x: event.clientX - rect.left, y: event.clientY - rect.top });
+      setZoom(zoom * Math.exp(-event.deltaY * 0.0015), {
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+      });
     },
     { passive: false },
   );
   new ResizeObserver(() => resizeCanvas()).observe(scroller);
 
   store.subscribe((state, previous) => {
-    if (state.sheet !== previous.sheet || state.assets !== previous.assets || state.selection !== previous.selection) sync();
+    if (
+      state.sheet !== previous.sheet ||
+      state.assets !== previous.assets ||
+      state.selection !== previous.selection
+    )
+      sync();
   });
 
   resizeCanvas();

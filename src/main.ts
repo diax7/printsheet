@@ -24,7 +24,10 @@ import { download } from '@/export/client';
 import { safeFileName } from '@/editor/export-dialog';
 import { Packer } from '@/model/packer';
 
-const emptySheet = (settings = DEFAULT_SETTINGS): Sheet => ({ designs: [], settings: { ...settings } });
+const emptySheet = (settings = DEFAULT_SETTINGS): Sheet => ({
+  designs: [],
+  settings: { ...settings },
+});
 
 let prefs: Prefs = loadPrefs();
 const getPrefs = (): Prefs => prefs;
@@ -37,17 +40,32 @@ function setPrefs(next: Prefs): void {
 const store = createStore(emptySheet());
 hydrateIcons(document);
 
-const canvasView = mountCanvas(store, getPrefs, (name) => toast(`"${name}" could not be shown on screen. It is marked in red and will still be exported.`, 'error'), {
-  scroller: byId('scroller'),
-  viewport: byId('viewport'),
-  spacer: byId('spacer'),
-  canvasEl: byId<HTMLCanvasElement>('sheet-canvas'),
-});
+const canvasView = mountCanvas(
+  store,
+  getPrefs,
+  (name) =>
+    toast(
+      `"${name}" could not be shown on screen. It is marked in red and will still be exported.`,
+      'error',
+    ),
+  {
+    scroller: byId('scroller'),
+    viewport: byId('viewport'),
+    spacer: byId('spacer'),
+    canvasEl: byId<HTMLCanvasElement>('sheet-canvas'),
+  },
+);
 const panel = mountPanel(store, getPrefs, { onPresetMenu: openPresetDialog });
-const inspector = mountInspector(store, () => prefs.allowRotate, (v) => setPrefs({ ...prefs, allowRotate: v }));
+const inspector = mountInspector(
+  store,
+  () => prefs.allowRotate,
+  (v) => setPrefs({ ...prefs, allowRotate: v }),
+);
 const rulerTop = byId<HTMLCanvasElement>('ruler-top');
 const rulerLeft = byId<HTMLCanvasElement>('ruler-left');
-canvasView.onViewChange(() => drawRulers(rulerTop, rulerLeft, canvasView.transform(), store.get().sheet.settings.sheetWidthMm));
+canvasView.onViewChange(() =>
+  drawRulers(rulerTop, rulerLeft, canvasView.transform(), store.get().sheet.settings.sheetWidthMm),
+);
 
 /* ---------- Status and rendering ---------- */
 
@@ -70,7 +88,9 @@ function renderAll(): void {
   for (const swatch of document.querySelectorAll<HTMLElement>('[data-bg]')) {
     swatch.setAttribute('aria-checked', String(swatch.dataset['bg'] === prefs.background));
   }
-  byId('bg-custom').closest('.swatch')?.setAttribute('aria-checked', String(prefs.background === 'custom'));
+  byId('bg-custom')
+    .closest('.swatch')
+    ?.setAttribute('aria-checked', String(prefs.background === 'custom'));
   byId('grid-toggle').setAttribute('aria-pressed', String(prefs.grid));
   canvasView.render();
 }
@@ -91,7 +111,12 @@ function placeNewDesigns(sheet: Sheet, assets: ImageAsset[]): { sheet: Sheet; id
   const added: Design[] = [];
   for (const asset of assets) {
     const size = initialSize(asset, sheetWidthMm);
-    const spot = packer.find(size.widthMm, size.heightMm) ?? { minX: 0, minY: contentLengthMm([...sheet.designs, ...added]) + gapMm, maxX: size.widthMm, maxY: 0 };
+    const spot = packer.find(size.widthMm, size.heightMm) ?? {
+      minX: 0,
+      minY: contentLengthMm([...sheet.designs, ...added]) + gapMm,
+      maxX: size.widthMm,
+      maxY: 0,
+    };
     const design: Design = {
       id: newId(),
       assetId: asset.id,
@@ -126,16 +151,24 @@ async function addFiles(files: ReadonlyArray<{ blob: Blob; name: string }>): Pro
     const { sheet, ids } = placeNewDesigns(store.get().sheet, assets);
     store.commit(sheet, { selection: ids });
     const opaque = assets.filter((a) => !a.hasTransparency).length;
-    if (opaque) toast(`${opaque} image${opaque === 1 ? ' has' : 's have'} no transparent background and will print as a solid rectangle.`, 'error');
+    if (opaque)
+      toast(
+        `${opaque} image${opaque === 1 ? ' has' : 's have'} no transparent background and will print as a solid rectangle.`,
+        'error',
+      );
   } catch (error) {
-    toast(`Could not add the images: ${error instanceof Error ? error.message : String(error)}`, 'error');
+    toast(
+      `Could not add the images: ${error instanceof Error ? error.message : String(error)}`,
+      'error',
+    );
   } finally {
     busy.hidden = true;
   }
 }
 
 const fileInput = byId<HTMLInputElement>('file-input');
-for (const id of ['add-images', 'empty-add']) byId(id).addEventListener('click', () => fileInput.click());
+for (const id of ['add-images', 'empty-add'])
+  byId(id).addEventListener('click', () => fileInput.click());
 fileInput.addEventListener('change', () => {
   const files = [...(fileInput.files ?? [])].map((f) => ({ blob: f, name: f.name }));
   fileInput.value = '';
@@ -145,7 +178,8 @@ fileInput.addEventListener('change', () => {
 const stage = document.querySelector<HTMLElement>('.stage');
 const overlay = byId('drop-overlay');
 let dragDepth = 0;
-const hasFiles = (event: DragEvent): boolean => [...(event.dataTransfer?.types ?? [])].includes('Files');
+const hasFiles = (event: DragEvent): boolean =>
+  [...(event.dataTransfer?.types ?? [])].includes('Files');
 stage?.addEventListener('dragenter', (event) => {
   if (!hasFiles(event)) return;
   dragDepth++;
@@ -167,7 +201,8 @@ stage?.addEventListener('drop', (event) => {
   const first = projects[0];
   if (first) {
     // A project replaces the sheet, so images dropped with it would be lost: open only the project.
-    if (files.length > 1) toast('A project file was dropped with other files. Only the project was opened.', 'error');
+    if (files.length > 1)
+      toast('A project file was dropped with other files. Only the project was opened.', 'error');
     void openProject(first);
     return;
   }
@@ -183,7 +218,12 @@ document.addEventListener('paste', (event) => {
     .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
     .map((item, i) => {
       const file = item.getAsFile();
-      return file ? { blob: file, name: file.name && file.name !== 'image.png' ? file.name : `Pasted image ${i + 1}` } : null;
+      return file
+        ? {
+            blob: file,
+            name: file.name && file.name !== 'image.png' ? file.name : `Pasted image ${i + 1}`,
+          }
+        : null;
     })
     .filter((x): x is { blob: File; name: string } => x !== null);
   if (images.length) {
@@ -205,11 +245,15 @@ byId('zoom-out').addEventListener('click', () => canvasView.setZoom(canvasView.z
 zoomValue.addEventListener('click', () => canvasView.setZoom(1));
 byId('zoom-fit').addEventListener('click', () => canvasView.fitWidth());
 for (const swatch of document.querySelectorAll<HTMLElement>('[data-bg]')) {
-  swatch.addEventListener('click', () => setPrefs({ ...prefs, background: swatch.dataset['bg'] as Background }));
+  swatch.addEventListener('click', () =>
+    setPrefs({ ...prefs, background: swatch.dataset['bg'] as Background }),
+  );
 }
 const customColor = byId<HTMLInputElement>('bg-custom');
 customColor.value = prefs.customColor;
-customColor.addEventListener('input', () => setPrefs({ ...prefs, background: 'custom', customColor: customColor.value }));
+customColor.addEventListener('input', () =>
+  setPrefs({ ...prefs, background: 'custom', customColor: customColor.value }),
+);
 byId('grid-toggle').addEventListener('click', () => setPrefs({ ...prefs, grid: !prefs.grid }));
 let arranging = false;
 byId('arrange').addEventListener('click', async () => {
@@ -226,7 +270,11 @@ byId('arrange').addEventListener('click', async () => {
     const next = autoArrange(sheet, ids, { allowRotate: prefs.allowRotate });
     store.commit(next);
     const after = contentLengthMm(next.designs);
-    toast(after < before ? `Arranged. The sheet is now ${(after / 1000).toFixed(2)} m, ${((before - after) / 10).toFixed(0)} cm shorter.` : `Arranged. The sheet is ${(after / 1000).toFixed(2)} m.`);
+    toast(
+      after < before
+        ? `Arranged. The sheet is now ${(after / 1000).toFixed(2)} m, ${((before - after) / 10).toFixed(0)} cm shorter.`
+        : `Arranged. The sheet is ${(after / 1000).toFixed(2)} m.`,
+    );
   } finally {
     busy.hidden = true;
     arranging = false;
@@ -239,7 +287,15 @@ byId('export').addEventListener('click', () => openExportDialog(store, getPrefs,
 async function openProject(file: Blob): Promise<void> {
   try {
     const { sheet, assets } = await parseProject(file);
-    if (store.get().sheet.designs.length && !(await confirmDialog('Open this project?', 'The current sheet will be replaced. Save it first if you want to keep it.', 'Open project'))) return;
+    if (
+      store.get().sheet.designs.length &&
+      !(await confirmDialog(
+        'Open this project?',
+        'The current sheet will be replaced. Save it first if you want to keep it.',
+        'Open project',
+      ))
+    )
+      return;
     await Promise.all([...assets.values()].map((a) => loadPreview(a)));
     autosave.pause(false);
     evictPreviews(new Set(assets.keys()));
@@ -269,16 +325,31 @@ async function saveProject(): Promise<void> {
     const date = new Date().toISOString().slice(0, 10);
     download(blob, `${safeFileName(`printsheet-${date}`)}${PROJECT_EXTENSION}`);
   } catch (error) {
-    toast(`Could not save the project: ${error instanceof Error ? error.message : String(error)}`, 'error');
+    toast(
+      `Could not save the project: ${error instanceof Error ? error.message : String(error)}`,
+      'error',
+    );
   }
 }
 byId('save-project').addEventListener('click', () => void saveProject());
 
 byId('new-sheet').addEventListener('click', async () => {
-  if (store.get().sheet.designs.length && !(await confirmDialog('Start a new sheet?', 'Everything on the current sheet will be removed. Save it first if you want to keep it.', 'Start new sheet', true))) return;
+  if (
+    store.get().sheet.designs.length &&
+    !(await confirmDialog(
+      'Start a new sheet?',
+      'Everything on the current sheet will be removed. Save it first if you want to keep it.',
+      'Start new sheet',
+      true,
+    ))
+  )
+    return;
   autosave.pause(false);
   evictPreviews(new Set());
-  store.load(emptySheet({ ...DEFAULT_SETTINGS, sheetWidthMm: store.get().sheet.settings.sheetWidthMm }), new Map());
+  store.load(
+    emptySheet({ ...DEFAULT_SETTINGS, sheetWidthMm: store.get().sheet.settings.sheetWidthMm }),
+    new Map(),
+  );
 });
 
 /* ---------- Presets ---------- */
@@ -286,8 +357,18 @@ byId('new-sheet').addEventListener('click', async () => {
 function openPresetDialog(): void {
   const dialog = byId<HTMLDialogElement>('preset-dialog');
   const width = store.get().sheet.settings.sheetWidthMm;
-  const name = el('input', { type: 'text', id: 'preset-name', maxlength: '60', placeholder: 'For example: Shop roll', 'aria-label': 'Preset name' });
-  const save = el('button', { class: 'btn btn-primary', type: 'button', text: `Save ${(width / 10).toFixed(1)} cm as a preset` });
+  const name = el('input', {
+    type: 'text',
+    id: 'preset-name',
+    maxlength: '60',
+    placeholder: 'For example: Shop roll',
+    'aria-label': 'Preset name',
+  });
+  const save = el('button', {
+    class: 'btn btn-primary',
+    type: 'button',
+    text: `Save ${(width / 10).toFixed(1)} cm as a preset`,
+  });
   save.addEventListener('click', () => {
     const label = name.value.trim();
     if (!label) {
@@ -295,32 +376,73 @@ function openPresetDialog(): void {
       name.focus();
       return;
     }
-    setPrefs({ ...prefs, presets: [...prefs.presets, { id: `p-${crypto.randomUUID().slice(0, 8)}`, name: label.slice(0, 60), widthMm: width, builtIn: false }] });
+    setPrefs({
+      ...prefs,
+      presets: [
+        ...prefs.presets,
+        {
+          id: `p-${crypto.randomUUID().slice(0, 8)}`,
+          name: label.slice(0, 60),
+          widthMm: width,
+          builtIn: false,
+        },
+      ],
+    });
     dialog.close();
     toast(`Saved preset "${label}".`);
   });
   const own = prefs.presets.map((p) => {
-    const rename = el('input', { type: 'text', value: p.name, maxlength: '60', 'aria-label': `Name of preset ${p.name}` });
+    const rename = el('input', {
+      type: 'text',
+      value: p.name,
+      maxlength: '60',
+      'aria-label': `Name of preset ${p.name}`,
+    });
     rename.addEventListener('change', () => {
       const label = rename.value.trim();
-      if (label) setPrefs({ ...prefs, presets: prefs.presets.map((x) => (x.id === p.id ? { ...x, name: label.slice(0, 60) } : x)) });
+      if (label)
+        setPrefs({
+          ...prefs,
+          presets: prefs.presets.map((x) =>
+            x.id === p.id ? { ...x, name: label.slice(0, 60) } : x,
+          ),
+        });
     });
     const remove = el('button', { class: 'btn btn-quiet', type: 'button', text: 'Delete' });
     remove.addEventListener('click', () => {
       setPrefs({ ...prefs, presets: prefs.presets.filter((x) => x.id !== p.id) });
       remove.closest('li')?.remove();
     });
-    return el('li', { class: 'row', style: 'margin-bottom:6px' }, rename, el('span', { class: 'hint', text: `${(p.widthMm / 10).toFixed(1)} cm` }), remove);
+    return el(
+      'li',
+      { class: 'row', style: 'margin-bottom:6px' },
+      rename,
+      el('span', { class: 'hint', text: `${(p.widthMm / 10).toFixed(1)} cm` }),
+      remove,
+    );
   });
   const close = el('button', { class: 'btn btn-outline', type: 'button', text: 'Close' });
   close.addEventListener('click', () => dialog.close());
   dialog.replaceChildren(
-    el('div', { class: 'dialog-body' },
+    el(
+      'div',
+      { class: 'dialog-body' },
       el('h2', { id: 'preset-title', text: 'Width presets' }),
-      el('p', { class: 'lead', text: `Save the current width (${(width / 10).toFixed(1)} cm) to reuse it later.` }),
+      el('p', {
+        class: 'lead',
+        text: `Save the current width (${(width / 10).toFixed(1)} cm) to reuse it later.`,
+      }),
       el('div', { class: 'row', style: 'margin-bottom:16px' }, name, save),
       own.length ? el('h2', { text: 'Your presets', style: 'font-size:14px' }) : null,
-      own.length ? el('ul', { style: 'list-style:none;padding:0;margin:8px 0 0' }, ...own) : el('p', { class: 'hint', text: `Built-in: ${allPresets(prefs).filter((p) => p.builtIn).map((p) => p.name).join(' and ')}.` }),
+      own.length
+        ? el('ul', { style: 'list-style:none;padding:0;margin:8px 0 0' }, ...own)
+        : el('p', {
+            class: 'hint',
+            text: `Built-in: ${allPresets(prefs)
+              .filter((p) => p.builtIn)
+              .map((p) => p.name)
+              .join(' and ')}.`,
+          }),
     ),
     el('div', { class: 'dialog-actions' }, close),
   );
@@ -373,8 +495,11 @@ document.addEventListener('keydown', (event) => {
   } else if ((key === 'delete' || key === 'backspace') && selection.length) {
     event.preventDefault();
     // "Lock position" also protects against deleting by accident.
-    const removable = sheet.designs.filter((d) => selection.includes(d.id) && !d.locked).map((d) => d.id);
-    if (removable.length < selection.length) toast('Locked designs were kept. Unlock them to delete.');
+    const removable = sheet.designs
+      .filter((d) => selection.includes(d.id) && !d.locked)
+      .map((d) => d.id);
+    if (removable.length < selection.length)
+      toast('Locked designs were kept. Unlock them to delete.');
     if (removable.length) store.commit(removeDesigns(sheet, removable), { selection: [] });
   } else if (key === 'escape') {
     store.setSelection([]);
@@ -424,21 +549,30 @@ async function start(): Promise<void> {
   try {
     const saved = await autosave.load();
     if (saved && saved.sheet.designs.length) {
-      await Promise.all([...saved.assets.values()].map((a) => loadPreview(a).catch(() => undefined)));
+      await Promise.all(
+        [...saved.assets.values()].map((a) => loadPreview(a).catch(() => undefined)),
+      );
       store.load(saved.sheet, saved.assets);
       saveStatus.textContent = 'Restored your last sheet';
     } else if (saved) {
       store.load(emptySheet(saved.sheet.settings), new Map());
     }
     if (saved?.dropped) {
-      toast(`${saved.dropped} design${saved.dropped === 1 ? '' : 's'} could not be restored because ${saved.dropped === 1 ? 'its image is' : 'their images are'} missing.`, 'error');
+      toast(
+        `${saved.dropped} design${saved.dropped === 1 ? '' : 's'} could not be restored because ${saved.dropped === 1 ? 'its image is' : 'their images are'} missing.`,
+        'error',
+      );
     }
   } catch (error) {
     // Leave the saved data alone so nothing more is lost; saving resumes on New or Open.
     autosave.pause(true);
-    saveStatus.textContent = 'Autosave paused: the last sheet could not be restored. Start a new sheet or open a project to save again.';
+    saveStatus.textContent =
+      'Autosave paused: the last sheet could not be restored. Start a new sheet or open a project to save again.';
     saveStatus.className = 'error';
-    toast(`Your last sheet could not be restored: ${error instanceof Error ? error.message : String(error)}`, 'error');
+    toast(
+      `Your last sheet could not be restored: ${error instanceof Error ? error.message : String(error)}`,
+      'error',
+    );
   }
   void requestPersistence();
   renderAll();
@@ -447,4 +581,3 @@ async function start(): Promise<void> {
 }
 
 void start();
-

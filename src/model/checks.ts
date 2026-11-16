@@ -28,7 +28,11 @@ const EDGE_EPSILON_MM = 0.01;
 /** True when the design's footprint crosses the left, right or top edge of the sheet. */
 export function isOutside(d: Design, sheetWidthMm: number): boolean {
   const box = footprint(d);
-  return box.minX < -EDGE_EPSILON_MM || box.minY < -EDGE_EPSILON_MM || box.maxX > sheetWidthMm + EDGE_EPSILON_MM;
+  return (
+    box.minX < -EDGE_EPSILON_MM ||
+    box.minY < -EDGE_EPSILON_MM ||
+    box.maxX > sheetWidthMm + EDGE_EPSILON_MM
+  );
 }
 
 /** Every problem on the sheet, keyed by design id. Designs with no issue are absent. */
@@ -105,7 +109,10 @@ export function exportBlocker(sheet: Sheet): string | null {
   // A design over the edge would be printed cut off; that is a paid misprint, so it blocks.
   const outside = sheet.designs.filter((d) => isOutside(d, sheet.settings.sheetWidthMm));
   if (outside.length > 0) {
-    const names = outside.slice(0, 3).map((d) => `"${d.name}"`).join(', ');
+    const names = outside
+      .slice(0, 3)
+      .map((d) => `"${d.name}"`)
+      .join(', ');
     const more = outside.length > 3 ? ` and ${outside.length - 3} more` : '';
     return `${names}${more} ${outside.length === 1 ? 'goes' : 'go'} past the edge of the sheet and would be cut off. Move or resize before exporting.`;
   }

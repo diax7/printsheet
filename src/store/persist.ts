@@ -7,7 +7,15 @@
  * rewrites any image it uses that is missing from storage (whatever it wrote before), and only the
  * tab holding the "printsheet-autosave" lock deletes images.
  */
-import { createStore as createIdbStore, del, get, keys, set, setMany, type UseStore } from 'idb-keyval';
+import {
+  createStore as createIdbStore,
+  del,
+  get,
+  keys,
+  set,
+  setMany,
+  type UseStore,
+} from 'idb-keyval';
 import { validateSheet } from '@/model/validate';
 import type { ImageAsset, Sheet } from '@/model/types';
 
@@ -37,7 +45,10 @@ export interface Autosave {
   clear(): Promise<void>;
 }
 
-export function createAutosave(onStatus: (status: { ok: boolean; message: string }) => void, delayMs = 500): Autosave {
+export function createAutosave(
+  onStatus: (status: { ok: boolean; message: string }) => void,
+  delayMs = 500,
+): Autosave {
   let db: UseStore | null = null;
   const store = (): UseStore => (db ??= createIdbStore(DB, 'keyval'));
   let timer: number | undefined;
@@ -53,18 +64,35 @@ export function createAutosave(onStatus: (status: { ok: boolean; message: string
     });
   }
 
-  async function save(sheet: Sheet, assets: ReadonlyMap<string, ImageAsset>, keep: ReadonlySet<string>): Promise<void> {
+  async function save(
+    sheet: Sheet,
+    assets: ReadonlyMap<string, ImageAsset>,
+    keep: ReadonlySet<string>,
+  ): Promise<void> {
     const stored = new Set((await keys(store())).map(String));
     const fresh: Array<[string, StoredAsset]> = [];
     for (const id of new Set(sheet.designs.map((d) => d.assetId))) {
       if (stored.has(ASSET_PREFIX + id)) continue;
       const a = assets.get(id);
-      if (a) fresh.push([ASSET_PREFIX + id, { id, name: a.name, blob: a.blob, widthPx: a.widthPx, heightPx: a.heightPx, hasTransparency: a.hasTransparency }]);
+      if (a)
+        fresh.push([
+          ASSET_PREFIX + id,
+          {
+            id,
+            name: a.name,
+            blob: a.blob,
+            widthPx: a.widthPx,
+            heightPx: a.heightPx,
+            hasTransparency: a.hasTransparency,
+          },
+        ]);
     }
     if (fresh.length) await setMany(fresh, store());
     await set(SHEET_KEY, { version: 1, sheet }, store());
     if (!mayDelete) return;
-    const stale = [...stored].filter((k) => k.startsWith(ASSET_PREFIX) && !keep.has(k.slice(ASSET_PREFIX.length)));
+    const stale = [...stored].filter(
+      (k) => k.startsWith(ASSET_PREFIX) && !keep.has(k.slice(ASSET_PREFIX.length)),
+    );
     for (const key of stale) await del(key, store());
   }
 
@@ -91,7 +119,9 @@ export function createAutosave(onStatus: (status: { ok: boolean; message: string
     },
 
     async load() {
-      const saved = (await get(SHEET_KEY, store())) as { version?: number; sheet?: unknown } | undefined;
+      const saved = (await get(SHEET_KEY, store())) as
+        | { version?: number; sheet?: unknown }
+        | undefined;
       if (!saved?.sheet) return null;
       const assets = new Map<string, ImageAsset>();
       for (const key of await keys(store())) {
@@ -124,7 +154,8 @@ export function createAutosave(onStatus: (status: { ok: boolean; message: string
 /** Ask the browser not to evict saved work under storage pressure. */
 export async function requestPersistence(): Promise<void> {
   try {
-    if (navigator.storage?.persist && !(await navigator.storage.persisted())) await navigator.storage.persist();
+    if (navigator.storage?.persist && !(await navigator.storage.persisted()))
+      await navigator.storage.persist();
   } catch {
     // Not supported here; autosave still works, it may just be evicted under pressure.
   }

@@ -12,7 +12,9 @@ import type { Design } from '@/model/types';
 export const FIXTURES = path.join(process.cwd(), 'tests', 'fixtures', 'out');
 export const fixture = (name: string): string => path.join(FIXTURES, name);
 
-export const APP_URL = process.env['PRINTSHEET_URL'] ?? pathToFileURL(path.join(process.cwd(), 'dist', 'index.html')).href;
+export const APP_URL =
+  process.env['PRINTSHEET_URL'] ??
+  pathToFileURL(path.join(process.cwd(), 'dist', 'index.html')).href;
 
 /** Console errors and uncaught exceptions seen on the page; tests assert it stays empty. */
 export function collectErrors(page: Page): string[] {
@@ -29,7 +31,15 @@ export async function openApp(page: Page): Promise<void> {
   await page.waitForSelector('body[data-ready="true"]');
 }
 
-type SerialState = Omit<AppState, 'assets'> & { assets: Array<{ id: string; name: string; widthPx: number; heightPx: number; hasTransparency: boolean }> };
+type SerialState = Omit<AppState, 'assets'> & {
+  assets: Array<{
+    id: string;
+    name: string;
+    widthPx: number;
+    heightPx: number;
+    hasTransparency: boolean;
+  }>;
+};
 
 export async function state(page: Page): Promise<SerialState> {
   return page.evaluate(() => {
@@ -37,7 +47,13 @@ export async function state(page: Page): Promise<SerialState> {
     return {
       sheet: s.sheet,
       selection: [...s.selection],
-      assets: [...s.assets.values()].map(({ id, name, widthPx, heightPx, hasTransparency }) => ({ id, name, widthPx, heightPx, hasTransparency })),
+      assets: [...s.assets.values()].map(({ id, name, widthPx, heightPx, hasTransparency }) => ({
+        id,
+        name,
+        widthPx,
+        heightPx,
+        hasTransparency,
+      })),
     };
   });
 }
@@ -46,7 +62,11 @@ export async function designs(page: Page): Promise<Design[]> {
   return (await state(page)).sheet.designs;
 }
 
-export async function addImages(page: Page, names: string[], expectedTotal?: number): Promise<void> {
+export async function addImages(
+  page: Page,
+  names: string[],
+  expectedTotal?: number,
+): Promise<void> {
   const before = (await designs(page)).length;
   await page.setInputFiles('#file-input', names.map(fixture));
   const total = expectedTotal ?? before + names.length;
@@ -58,7 +78,8 @@ export async function assetBytes(page: Page): Promise<Record<string, number[]>> 
   return page.evaluate(async () => {
     const s = (window as unknown as { __printsheet: { state(): AppState } }).__printsheet.state();
     const out: Record<string, number[]> = {};
-    for (const a of s.assets.values()) out[a.id] = Array.from(new Uint8Array(await a.blob.arrayBuffer()));
+    for (const a of s.assets.values())
+      out[a.id] = Array.from(new Uint8Array(await a.blob.arrayBuffer()));
     return out;
   });
 }
@@ -79,18 +100,29 @@ export async function typeField(page: Page, selector: string, value: string): Pr
 /** Open the export dialog, set options by clicking, export, and return the download. */
 export async function exportFile(
   page: Page,
-  options: { format: 'pdf' | 'png'; color?: 'rgb' | 'cmyk'; dpi?: number; quality?: 'original' | '600' | '300'; mirror?: boolean },
+  options: {
+    format: 'pdf' | 'png';
+    color?: 'rgb' | 'cmyk';
+    dpi?: number;
+    quality?: 'original' | '600' | '300';
+    mirror?: boolean;
+  },
 ): Promise<Download> {
   await page.click('#export');
   const dialog = page.locator('#export-dialog');
   await expect(dialog).toBeVisible();
   await dialog.locator(`[data-group="format"][data-value="${options.format}"]`).click();
-  if (options.color) await dialog.locator(`[data-group="color"][data-value="${options.color}"]`).click();
+  if (options.color)
+    await dialog.locator(`[data-group="color"][data-value="${options.color}"]`).click();
   if (options.dpi) await dialog.locator(`[data-group="dpi"][data-value="${options.dpi}"]`).click();
-  if (options.quality) await dialog.locator(`[data-group="quality"][data-value="${options.quality}"]`).click();
+  if (options.quality)
+    await dialog.locator(`[data-group="quality"][data-value="${options.quality}"]`).click();
   const mirror = dialog.locator('#export-mirror');
   if ((await mirror.isChecked()) !== Boolean(options.mirror)) await mirror.click();
-  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 110_000 }), dialog.locator('#export-go').click()]);
+  const [download] = await Promise.all([
+    page.waitForEvent('download', { timeout: 110_000 }),
+    dialog.locator('#export-go').click(),
+  ]);
   await expect(dialog).toBeHidden();
   return download;
 }

@@ -16,7 +16,11 @@ declare module 'jscolorengine' {
     constructor(options?: TransformOptions);
     create(from: Profile | string, to: Profile | string, intent: number): void;
     /** Converts packed pixels; the flags say whether input and output carry an alpha byte. */
-    array(data: ArrayLike<number>, inputHasAlpha: boolean, outputHasAlpha: boolean): Uint8Array | number[];
+    array(
+      data: ArrayLike<number>,
+      inputHasAlpha: boolean,
+      outputHasAlpha: boolean,
+    ): Uint8Array | number[];
   }
 
   export const eIntent: {

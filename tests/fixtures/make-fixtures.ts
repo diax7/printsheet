@@ -42,13 +42,23 @@ function main(): void {
   // A 600×300 logo inside a 1000×700 canvas: a 200 px empty border to trim.
   writeFileSync(
     join(OUT, 'bordered.png'),
-    png(1000, 700, (x, y) => (x >= 200 && x < 800 && y >= 200 && y < 500 ? [250, 180, 0, 255] : [0, 0, 0, 0])),
+    png(1000, 700, (x, y) =>
+      x >= 200 && x < 800 && y >= 200 && y < 500 ? [250, 180, 0, 255] : [0, 0, 0, 0],
+    ),
   );
-  writeFileSync(join(OUT, 'opaque.png'), png(400, 300, (x) => [x % 256, 120, 200, 255]));
-  writeFileSync(join(OUT, 'empty.png'), png(50, 50, () => [0, 0, 0, 0]));
+  writeFileSync(
+    join(OUT, 'opaque.png'),
+    png(400, 300, (x) => [x % 256, 120, 200, 255]),
+  );
+  writeFileSync(
+    join(OUT, 'empty.png'),
+    png(50, 50, () => [0, 0, 0, 0]),
+  );
   writeFileSync(
     join(OUT, 'large-8000.png'),
-    png(8000, 8000, (x, y) => ((x >> 9) + (y >> 9)) % 2 === 0 ? [200, 40, 120, 255] : [0, 0, 0, 0]),
+    png(8000, 8000, (x, y) =>
+      ((x >> 9) + (y >> 9)) % 2 === 0 ? [200, 40, 120, 255] : [0, 0, 0, 0],
+    ),
   );
   writeFileSync(join(OUT, 'not-an-image.png'), new TextEncoder().encode('this is not a PNG'));
   console.log(`Fixtures written to ${OUT}`);

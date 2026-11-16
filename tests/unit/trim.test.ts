@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { hasTransparentPixels, trimBounds } from '@/image/trim';
 
 /** A w×h RGBA image, fully transparent, with the listed pixels set to the given alpha. */
-function image(w: number, h: number, opaque: Array<[x: number, y: number, alpha?: number]>): Uint8ClampedArray {
+function image(
+  w: number,
+  h: number,
+  opaque: Array<[x: number, y: number, alpha?: number]>,
+): Uint8ClampedArray {
   const data = new Uint8ClampedArray(w * h * 4);
   for (const [x, y, alpha = 255] of opaque) data[(y * w + x) * 4 + 3] = alpha;
   return data;
@@ -38,7 +42,16 @@ describe('trimBounds', () => {
   });
 
   it('spans pixels at opposite corners', () => {
-    expect(trimBounds(image(5, 6, [[0, 5], [4, 0]]), 5, 6)).toEqual({ x: 0, y: 0, w: 5, h: 6 });
+    expect(
+      trimBounds(
+        image(5, 6, [
+          [0, 5],
+          [4, 0],
+        ]),
+        5,
+        6,
+      ),
+    ).toEqual({ x: 0, y: 0, w: 5, h: 6 });
   });
 
   it('rejects a buffer that does not match the size', () => {

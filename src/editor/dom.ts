@@ -98,10 +98,19 @@ export function isTyping(): boolean {
   return active.isContentEditable || ['INPUT', 'SELECT', 'TEXTAREA'].includes(active.tagName);
 }
 
-export function toast(message: string, kind: 'info' | 'error' = 'info', timeoutMs = kind === 'error' ? 9000 : 3500): void {
+export function toast(
+  message: string,
+  kind: 'info' | 'error' = 'info',
+  timeoutMs = kind === 'error' ? 9000 : 3500,
+): void {
   const host = byId('toasts');
   const close = el('button', { type: 'button', 'aria-label': 'Dismiss' }, icon('close'));
-  const item = el('div', { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' }, el('span', { text: message }), close);
+  const item = el(
+    'div',
+    { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' },
+    el('span', { text: message }),
+    close,
+  );
   const remove = (): void => item.remove();
   close.addEventListener('click', remove);
   host.append(item);
@@ -122,15 +131,30 @@ export function setInputValue(input: HTMLInputElement, value: string): void {
 }
 
 /** Ask a yes/no question in the app's own dialog. */
-export function confirmDialog(title: string, message: string, confirmLabel: string, danger = false): Promise<boolean> {
+export function confirmDialog(
+  title: string,
+  message: string,
+  confirmLabel: string,
+  danger = false,
+): Promise<boolean> {
   const dialog = byId<HTMLDialogElement>('confirm-dialog');
   dialog.replaceChildren(
-    el('div', { class: 'dialog-body' }, el('h2', { text: title }), el('p', { class: 'lead', text: message })),
+    el(
+      'div',
+      { class: 'dialog-body' },
+      el('h2', { text: title }),
+      el('p', { class: 'lead', text: message }),
+    ),
     el(
       'form',
       { method: 'dialog', class: 'dialog-actions' },
       el('button', { class: 'btn btn-outline', value: 'cancel', type: 'submit', text: 'Cancel' }),
-      el('button', { class: `btn ${danger ? 'btn-danger' : 'btn-primary'}`, value: 'ok', type: 'submit', text: confirmLabel }),
+      el('button', {
+        class: `btn ${danger ? 'btn-danger' : 'btn-primary'}`,
+        value: 'ok',
+        type: 'submit',
+        text: confirmLabel,
+      }),
     ),
   );
   return new Promise((resolve) => {

@@ -150,20 +150,32 @@ describe('checks', () => {
 
   it('flags an image without transparency', () => {
     const opaque = new Map([['a1', asset({ hasTransparency: false })]]);
-    const kinds = findIssues(sheet([design()]), opaque).get('d1')?.map((i) => i.kind);
+    const kinds = findIssues(sheet([design()]), opaque)
+      .get('d1')
+      ?.map((i) => i.kind);
     expect(kinds).toContain('no-transparency');
   });
 
   it('flags low and acceptable sharpness', () => {
-    const low = findIssues(sheet([design({ widthMm: 600, heightMm: 300, xMm: 300, yMm: 150 })]), assets);
+    const low = findIssues(
+      sheet([design({ widthMm: 600, heightMm: 300, xMm: 300, yMm: 150 })]),
+      assets,
+    );
     expect(low.get('d1')?.map((i) => i.kind)).toContain('low-dpi');
-    const ok = findIssues(sheet([design({ widthMm: 400, heightMm: 200, xMm: 200, yMm: 100 })]), assets);
+    const ok = findIssues(
+      sheet([design({ widthMm: 400, heightMm: 200, xMm: 200, yMm: 100 })]),
+      assets,
+    );
     expect(ok.get('d1')?.map((i) => i.kind)).toContain('ok-dpi');
   });
 
   it('flags designs past a fixed length', () => {
     const s = sheet([design({ yMm: 980 })], { lengthMode: 'fixed', fixedLengthMm: 1000 });
-    expect(findIssues(s, assets).get('d1')?.map((i) => i.kind)).toContain('past-length');
+    expect(
+      findIssues(s, assets)
+        .get('d1')
+        ?.map((i) => i.kind),
+    ).toContain('past-length');
   });
 
   it('gives a clean design no issues', () => {
@@ -178,7 +190,10 @@ describe('checks', () => {
   });
 
   it('blocks export while a design crosses the sheet edge, naming it', () => {
-    const s = sheet([design({ name: 'Big logo', xMm: 560 }), design({ id: 'd2', name: 'Fine', xMm: 300 })]);
+    const s = sheet([
+      design({ name: 'Big logo', xMm: 560 }),
+      design({ id: 'd2', name: 'Fine', xMm: 300 }),
+    ]);
     const message = exportBlocker(s);
     expect(message).toMatch(/Big logo/);
     expect(message).not.toMatch(/Fine/);

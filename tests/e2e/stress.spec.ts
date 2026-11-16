@@ -3,7 +3,16 @@
  * nature; tagged @stress so the quick run can skip them (`npx playwright test --grep-invert @stress`).
  */
 import { expect, test, type Page } from '@playwright/test';
-import { addImages, collectErrors, designs, downloadBytes, exportFile, openApp, selectInList, typeField } from './helpers';
+import {
+  addImages,
+  collectErrors,
+  designs,
+  downloadBytes,
+  exportFile,
+  openApp,
+  selectInList,
+  typeField,
+} from './helpers';
 
 /** Longest gap between animation frames while `work` runs: how long the page froze. */
 async function longestFreeze(page: Page, work: () => Promise<void>): Promise<number> {
@@ -76,7 +85,9 @@ test('exports a 1 m sheet at 600 DPI @stress', async ({ page }) => {
   expect(height).toBe(Math.round((1000 * 600) / 25.4));
 });
 
-test('handles 400 designs: copies, arrange, select all, move and export @stress', async ({ page }) => {
+test('handles 400 designs: copies, arrange, select all, move and export @stress', async ({
+  page,
+}) => {
   test.setTimeout(300_000);
   await addImages(page, ['f-shape.png']);
   await typeField(page, '#insp-width', '2');

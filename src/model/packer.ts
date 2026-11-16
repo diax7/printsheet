@@ -67,8 +67,15 @@ export class Packer {
 }
 
 /** Leftmost x where [x, x + w] keeps the gap from every active box and fits in [0, width]. */
-function leftmostOpening(active: readonly Box[], w: number, width: number, gap: number): number | null {
-  const blocked = active.map((b) => [b.minX - gap, b.maxX + gap] as const).toSorted((a, b) => a[0] - b[0]);
+function leftmostOpening(
+  active: readonly Box[],
+  w: number,
+  width: number,
+  gap: number,
+): number | null {
+  const blocked = active
+    .map((b) => [b.minX - gap, b.maxX + gap] as const)
+    .toSorted((a, b) => a[0] - b[0]);
   let cursor = 0;
   for (const [start, end] of blocked) {
     if (start >= cursor + w - EPS) break;

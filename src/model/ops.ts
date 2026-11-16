@@ -116,7 +116,12 @@ function keepInsideWidth(d: Design, sheetWidthMm: number): Design {
  * stays put (instead of growing around the centre and off the sheet), then it slides left if it
  * would cross the right edge.
  */
-export function resizeKeepingCorner(sheet: Sheet, id: string, widthMm: number, heightMm: number): Sheet {
+export function resizeKeepingCorner(
+  sheet: Sheet,
+  id: string,
+  widthMm: number,
+  heightMm: number,
+): Sheet {
   return {
     ...sheet,
     designs: sheet.designs.map((d) => {
@@ -124,7 +129,11 @@ export function resizeKeepingCorner(sheet: Sheet, id: string, widthMm: number, h
       const before = footprint(d);
       const resized = { ...d, widthMm, heightMm };
       const after = footprint(resized);
-      const anchored = { ...resized, xMm: resized.xMm + before.minX - after.minX, yMm: resized.yMm + before.minY - after.minY };
+      const anchored = {
+        ...resized,
+        xMm: resized.xMm + before.minX - after.minX,
+        yMm: resized.yMm + before.minY - after.minY,
+      };
       return keepInsideWidth(anchored, sheet.settings.sheetWidthMm);
     }),
   };

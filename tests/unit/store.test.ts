@@ -4,7 +4,19 @@ import { updateDesign } from '@/model/ops';
 import { DEFAULT_SETTINGS, type Design, type Sheet } from '@/model/types';
 
 function design(id: string, x = 50): Design {
-  return { id, assetId: 'a1', name: id, xMm: x, yMm: 50, widthMm: 100, heightMm: 100, angleDeg: 0, flipX: false, flipY: false, locked: false };
+  return {
+    id,
+    assetId: 'a1',
+    name: id,
+    xMm: x,
+    yMm: 50,
+    widthMm: 100,
+    heightMm: 100,
+    angleDeg: 0,
+    flipX: false,
+    flipY: false,
+    locked: false,
+  };
 }
 
 const empty: Sheet = { designs: [], settings: { ...DEFAULT_SETTINGS } };
