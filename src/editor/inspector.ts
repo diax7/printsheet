@@ -168,7 +168,7 @@ export function mountInspector(store: Store, getAllowRotate: () => boolean, setA
               const result = duplicateDesigns(store.get().sheet, [d.id], newId);
               commit(result.sheet, result.newIds);
             }),
-            textButton('delete', 'Delete', () => commit(removeDesigns(store.get().sheet, [d.id]), [])),
+            textButton('delete', 'Delete', () => commit(removeDesigns(store.get().sheet, [d.id]), []), 'btn btn-outline'),
           ),
         ),
       ),

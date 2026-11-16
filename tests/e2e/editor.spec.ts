@@ -114,6 +114,51 @@ test('dragging a design cannot take it past the right edge of the sheet', async 
   await expect(page.locator('.issues')).toHaveCount(0);
 });
 
+test('drags a multi-selection with the mouse: both move, one undo restores both', async ({ page }) => {
+  await addImages(page, ['f-shape.png', 'bordered.png']);
+  const before = await designs(page);
+  const [a] = before;
+  if (!a) throw new Error('no design');
+  const start = await toClient(page, a.xMm, a.yMm);
+  const end = await toClient(page, a.xMm + 40, a.yMm + 60);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 10, start.y + 10, { steps: 3 });
+  await page.mouse.move(end.x, end.y, { steps: 10 });
+  await page.mouse.up();
+  const after = await designs(page);
+  for (const [i, d] of after.entries()) {
+    const old = before[i];
+    if (!old) throw new Error('missing');
+    expect(d.yMm - old.yMm).toBeGreaterThan(30);
+    expect(d.xMm - old.xMm).toBeCloseTo(after[0] && before[0] ? after[0].xMm - before[0].xMm : NaN, 3);
+    const onScreen = await page.evaluate((id) => (window as unknown as { __printsheet: { objectCorners(i: string): Array<{ x: number; y: number }> } }).__printsheet.objectCorners(id), d.id);
+    corners(d).forEach((p, k) => {
+      expect(onScreen[k]?.x).toBeCloseTo(p.x, 3);
+      expect(onScreen[k]?.y).toBeCloseTo(p.y, 3);
+    });
+  }
+  await page.keyboard.press('Control+z');
+  expect(await designs(page)).toEqual(before);
+});
+
+test('a locked design does not move when dragged as part of a selection', async ({ page }) => {
+  await addImages(page, ['f-shape.png', 'bordered.png']);
+  await selectInList(page, 'bordered');
+  await page.getByRole('button', { name: 'Lock position' }).click();
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+a');
+  const before = await designs(page);
+  const [a] = before;
+  if (!a) throw new Error('no design');
+  const start = await toClient(page, a.xMm, a.yMm);
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 80, start.y + 80, { steps: 10 });
+  await page.mouse.up();
+  expect(await designs(page)).toEqual(before);
+});
+
 test('adds copies that keep the cutting gap and lengthen the film', async ({ page }) => {
   await addImages(page, ['f-shape.png']);
   await page.fill('#insp-copies', '29');

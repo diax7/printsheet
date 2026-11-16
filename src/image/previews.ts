@@ -49,3 +49,13 @@ export function loadPreview(asset: ImageAsset): Promise<Preview> {
 export function readyPreview(assetId: string): Preview | undefined {
   return ready.get(assetId);
 }
+
+/** Forget previews of images no longer in use (after opening a project or a new sheet). */
+export function evictPreviews(keep: ReadonlySet<string>): void {
+  for (const id of cache.keys()) {
+    if (!keep.has(id)) {
+      cache.delete(id);
+      ready.delete(id);
+    }
+  }
+}

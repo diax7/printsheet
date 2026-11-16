@@ -37,10 +37,18 @@ function randomSheet(n: number, seed: number): Sheet {
 /** Shared CI runners are slower and noisier than a desktop; budgets stretch there. */
 const BUDGET_FACTOR = process.env['CI'] ? 3 : 1;
 
+/**
+ * Best of three runs: other test files share the CPU, and the fastest run is the one least
+ * disturbed by them, so it measures the code rather than the machine's load.
+ */
 function time(fn: () => void): number {
-  const start = performance.now();
-  fn();
-  return performance.now() - start;
+  let best = Infinity;
+  for (let i = 0; i < 3; i++) {
+    const start = performance.now();
+    fn();
+    best = Math.min(best, performance.now() - start);
+  }
+  return best;
 }
 
 const assets = new Map<string, ImageAsset>([

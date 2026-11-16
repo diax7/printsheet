@@ -27,9 +27,12 @@ export type ImportResponse =
     }
   | { id: number; ok: false; message: string };
 
-/** Chromium returns blank pixels, not an error, past these sizes; refuse instead. */
+/**
+ * Largest image accepted. Chromium returns blank pixels past 16384 px on a side; 100 megapixels
+ * keeps the decoded copies (about 400 MB each) within what a browser tab can hold.
+ */
 export const MAX_IMPORT_SIDE = 16384;
-export const MAX_IMPORT_AREA = 2 ** 28;
+export const MAX_IMPORT_AREA = 100_000_000;
 
 async function sha256(blob: Blob): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
@@ -46,7 +49,7 @@ async function importOne(file: Blob, name: string): Promise<Omit<Extract<ImportR
   try {
     const { width, height } = bitmap;
     if (width > MAX_IMPORT_SIDE || height > MAX_IMPORT_SIDE || width * height > MAX_IMPORT_AREA) {
-      throw new Error(`"${name}" is ${width} × ${height} px, larger than the ${MAX_IMPORT_SIDE} px this tool can handle. Make it smaller and try again.`);
+      throw new Error(`"${name}" is ${width} × ${height} px, larger than this tool can handle (at most ${MAX_IMPORT_SIDE} px on a side and 100 megapixels). Make it smaller and try again.`);
     }
     const full = new OffscreenCanvas(width, height);
     const ctx = full.getContext('2d', { willReadFrequently: true });

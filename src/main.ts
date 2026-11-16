@@ -5,7 +5,7 @@
 // oxlint-disable-next-line import/no-unassigned-import -- the stylesheet is imported for its side effect.
 import '@/styles.css';
 import { autoArrange } from '@/model/arrange';
-import { contentLengthMm, footprint, initialSize } from '@/model/geometry';
+import { contentLengthMm, footprint, initialSize, unionFootprint } from '@/model/geometry';
 import { addDesigns, duplicateDesigns, removeDesigns, updateDesigns } from '@/model/ops';
 import { DEFAULT_SETTINGS, type Design, type ImageAsset, type Sheet } from '@/model/types';
 import { mountCanvas } from '@/editor/canvas';
@@ -15,7 +15,7 @@ import { mountInspector, newId } from '@/editor/inspector';
 import { openExportDialog } from '@/editor/export-dialog';
 import { byId, confirmDialog, el, hydrateIcons, isTyping, toast } from '@/editor/dom';
 import { importFiles } from '@/image/import';
-import { loadPreview } from '@/image/previews';
+import { evictPreviews, loadPreview } from '@/image/previews';
 import { allPresets, loadPrefs, savePrefs, type Background, type Prefs } from '@/prefs';
 import { createStore } from '@/store/store';
 import { createAutosave, requestPersistence, watchOtherTabs } from '@/store/persist';
@@ -37,7 +37,7 @@ function setPrefs(next: Prefs): void {
 const store = createStore(emptySheet());
 hydrateIcons(document);
 
-const canvasView = mountCanvas(store, getPrefs, {
+const canvasView = mountCanvas(store, getPrefs, (name) => toast(`"${name}" could not be shown on screen. It is marked in red and will still be exported.`, 'error'), {
   scroller: byId('scroller'),
   viewport: byId('viewport'),
   spacer: byId('spacer'),
@@ -165,8 +165,13 @@ stage?.addEventListener('drop', (event) => {
   const files = [...(event.dataTransfer?.files ?? [])];
   const projects = files.filter((f) => f.name.toLowerCase().endsWith(PROJECT_EXTENSION));
   const first = projects[0];
-  if (first) void openProject(first);
-  void addFiles(files.filter((f) => !projects.includes(f)).map((f) => ({ blob: f, name: f.name })));
+  if (first) {
+    // A project replaces the sheet, so images dropped with it would be lost: open only the project.
+    if (files.length > 1) toast('A project file was dropped with other files. Only the project was opened.', 'error');
+    void openProject(first);
+    return;
+  }
+  void addFiles(files.map((f) => ({ blob: f, name: f.name })));
 });
 // Dropping outside the stage must not navigate away from the editor.
 window.addEventListener('dragover', (event) => event.preventDefault());
@@ -206,7 +211,12 @@ const customColor = byId<HTMLInputElement>('bg-custom');
 customColor.value = prefs.customColor;
 customColor.addEventListener('input', () => setPrefs({ ...prefs, background: 'custom', customColor: customColor.value }));
 byId('grid-toggle').addEventListener('click', () => setPrefs({ ...prefs, grid: !prefs.grid }));
-byId('arrange').addEventListener('click', () => {
+byId('arrange').addEventListener('click', async () => {
+  // Packing hundreds of designs can take a moment; show it before the main thread is busy.
+  busy.hidden = false;
+  busy.textContent = 'Arranging…';
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  busy.hidden = true;
   const { sheet, selection } = store.get();
   const ids = selection.length > 1 ? selection : 'all';
   const before = contentLengthMm(sheet.designs);
@@ -224,6 +234,8 @@ async function openProject(file: Blob): Promise<void> {
     const { sheet, assets } = await parseProject(file);
     if (store.get().sheet.designs.length && !(await confirmDialog('Open this project?', 'The current sheet will be replaced. Save it first if you want to keep it.', 'Open project'))) return;
     await Promise.all([...assets.values()].map((a) => loadPreview(a)));
+    autosave.pause(false);
+    evictPreviews(new Set(assets.keys()));
     store.load(sheet, assets);
     toast('Project opened.');
   } catch (error) {
@@ -257,6 +269,8 @@ byId('save-project').addEventListener('click', () => void saveProject());
 
 byId('new-sheet').addEventListener('click', async () => {
   if (store.get().sheet.designs.length && !(await confirmDialog('Start a new sheet?', 'Everything on the current sheet will be removed. Save it first if you want to keep it.', 'Start new sheet', true))) return;
+  autosave.pause(false);
+  evictPreviews(new Set());
   store.load(emptySheet({ ...DEFAULT_SETTINGS, sheetWidthMm: store.get().sheet.settings.sheetWidthMm }), new Map());
 });
 
@@ -346,17 +360,26 @@ document.addEventListener('keydown', (event) => {
     canvasView.fitWidth();
   } else if ((key === 'delete' || key === 'backspace') && selection.length) {
     event.preventDefault();
-    store.commit(removeDesigns(sheet, selection), { selection: [] });
+    // "Lock position" also protects against deleting by accident.
+    const removable = sheet.designs.filter((d) => selection.includes(d.id) && !d.locked).map((d) => d.id);
+    if (removable.length < selection.length) toast('Locked designs were kept. Unlock them to delete.');
+    if (removable.length) store.commit(removeDesigns(sheet, removable), { selection: [] });
   } else if (key === 'escape') {
     store.setSelection([]);
   } else if (key.startsWith('arrow') && selection.length) {
     event.preventDefault();
     const step = event.shiftKey ? 10 : 1;
-    const dx = key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0;
-    const dy = key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0;
-    const patches = new Map(
-      sheet.designs.filter((d) => selection.includes(d.id) && !d.locked).map((d) => [d.id, { xMm: d.xMm + dx, yMm: d.yMm + dy }]),
-    );
+    let dx = key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0;
+    let dy = key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0;
+    const moving = sheet.designs.filter((d) => selection.includes(d.id) && !d.locked);
+    // Stop at the sheet edges, like dragging (a design already over an edge can move back).
+    const box = unionFootprint(moving);
+    if (box) {
+      if (dx > 0) dx = Math.min(dx, Math.max(0, sheet.settings.sheetWidthMm - box.maxX));
+      if (dx < 0) dx = Math.max(dx, Math.min(0, -box.minX));
+      if (dy < 0) dy = Math.max(dy, Math.min(0, -box.minY));
+    }
+    const patches = new Map(moving.map((d) => [d.id, { xMm: d.xMm + dx, yMm: d.yMm + dy }]));
     if (patches.size) store.commit(updateDesigns(sheet, patches), { mergeKey: 'nudge' });
   }
 });
@@ -395,8 +418,13 @@ async function start(): Promise<void> {
     } else if (saved) {
       store.load(emptySheet(saved.sheet.settings), new Map());
     }
+    if (saved?.dropped) {
+      toast(`${saved.dropped} design${saved.dropped === 1 ? '' : 's'} could not be restored because ${saved.dropped === 1 ? 'its image is' : 'their images are'} missing.`, 'error');
+    }
   } catch (error) {
-    saveStatus.textContent = 'The saved sheet could not be restored';
+    // Leave the saved data alone so nothing more is lost; saving resumes on New or Open.
+    autosave.pause(true);
+    saveStatus.textContent = 'Autosave paused: the last sheet could not be restored. Start a new sheet or open a project to save again.';
     saveStatus.className = 'error';
     toast(`Your last sheet could not be restored: ${error instanceof Error ? error.message : String(error)}`, 'error');
   }

@@ -1,7 +1,11 @@
 /**
- * Autosave in the browser (IndexedDB). Images are stored once each under `asset:<id>` when they
- * are added; the layout is stored under `sheet` a moment after each change. Images that neither
- * the sheet nor the undo history use any more are removed after a successful save.
+ * Autosave in the browser (IndexedDB). Images are stored once each under `asset:<id>`; the
+ * layout is stored under `sheet` a moment after each change. Images that neither the sheet nor
+ * the undo history use any more are removed after a successful save.
+ *
+ * Several tabs share this storage. Two rules keep one tab from wrecking another's work: every save
+ * rewrites any image it uses that is missing from storage (whatever it wrote before), and only the
+ * tab holding the "printsheet-autosave" lock deletes images.
  */
 import { createStore as createIdbStore, del, get, keys, set, setMany, type UseStore } from 'idb-keyval';
 import { validateSheet } from '@/model/validate';
@@ -23,39 +27,50 @@ interface StoredAsset {
 export interface Autosave {
   /** Save the layout soon; `assets` are written at once if they are new. */
   schedule(sheet: Sheet, assets: ReadonlyMap<string, ImageAsset>, keep: ReadonlySet<string>): void;
-  /** The saved sheet and its images, or null when nothing (valid) is saved. */
-  load(): Promise<{ sheet: Sheet; assets: Map<string, ImageAsset> } | null>;
+  /**
+   * The saved sheet and its images, or null when nothing is saved. Designs whose image is missing
+   * are left out and counted in `dropped`, so one lost image never loses the whole sheet.
+   */
+  load(): Promise<{ sheet: Sheet; assets: Map<string, ImageAsset>; dropped: number } | null>;
+  /** Stop saving (after a failed restore, so the broken data is not overwritten). */
+  pause(paused: boolean): void;
   clear(): Promise<void>;
 }
 
 export function createAutosave(onStatus: (status: { ok: boolean; message: string }) => void, delayMs = 500): Autosave {
   let db: UseStore | null = null;
   const store = (): UseStore => (db ??= createIdbStore(DB, 'keyval'));
-  const written = new Set<string>();
   let timer: number | undefined;
   let chain: Promise<void> = Promise.resolve();
+  let paused = false;
+  let mayDelete = false;
+  // Only one tab cleans up images; the lock is held for the life of the tab.
+  if (typeof navigator !== 'undefined' && navigator.locks) {
+    void navigator.locks.request('printsheet-autosave', { ifAvailable: true }, (lock) => {
+      if (!lock) return undefined;
+      mayDelete = true;
+      return new Promise<void>(() => undefined);
+    });
+  }
 
   async function save(sheet: Sheet, assets: ReadonlyMap<string, ImageAsset>, keep: ReadonlySet<string>): Promise<void> {
+    const stored = new Set((await keys(store())).map(String));
     const fresh: Array<[string, StoredAsset]> = [];
     for (const id of new Set(sheet.designs.map((d) => d.assetId))) {
-      if (written.has(id)) continue;
+      if (stored.has(ASSET_PREFIX + id)) continue;
       const a = assets.get(id);
       if (a) fresh.push([ASSET_PREFIX + id, { id, name: a.name, blob: a.blob, widthPx: a.widthPx, heightPx: a.heightPx, hasTransparency: a.hasTransparency }]);
     }
     if (fresh.length) await setMany(fresh, store());
-    for (const [key] of fresh) written.add(key.slice(ASSET_PREFIX.length));
     await set(SHEET_KEY, { version: 1, sheet }, store());
-    const stale = (await keys(store()))
-      .map(String)
-      .filter((k) => k.startsWith(ASSET_PREFIX) && !keep.has(k.slice(ASSET_PREFIX.length)));
-    for (const key of stale) {
-      await del(key, store());
-      written.delete(key.slice(ASSET_PREFIX.length));
-    }
+    if (!mayDelete) return;
+    const stale = [...stored].filter((k) => k.startsWith(ASSET_PREFIX) && !keep.has(k.slice(ASSET_PREFIX.length)));
+    for (const key of stale) await del(key, store());
   }
 
   return {
     schedule(sheet, assets, keep) {
+      if (paused) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         chain = chain
@@ -83,20 +98,25 @@ export function createAutosave(onStatus: (status: { ok: boolean; message: string
         const k = String(key);
         if (!k.startsWith(ASSET_PREFIX)) continue;
         const a = (await get(k, store())) as StoredAsset | undefined;
-        if (a && a.blob instanceof Blob) {
-          assets.set(a.id, { ...a });
-          written.add(a.id);
-        }
+        if (a && a.blob instanceof Blob) assets.set(a.id, { ...a });
       }
-      const sheet = validateSheet(saved.sheet, new Set(assets.keys()));
-      return { sheet, assets };
+      // Leave out designs whose image is gone; validate the rest strictly.
+      const raw = saved.sheet as { designs?: unknown };
+      const all = Array.isArray(raw.designs) ? raw.designs : [];
+      const kept = all.filter((d) => assets.has((d as { assetId?: string } | null)?.assetId ?? ''));
+      const sheet = validateSheet({ ...raw, designs: kept }, new Set(assets.keys()));
+      return { sheet, assets, dropped: all.length - kept.length };
+    },
+
+    pause(value) {
+      paused = value;
+      if (value) window.clearTimeout(timer);
     },
 
     async clear() {
       window.clearTimeout(timer);
       await chain;
       for (const key of await keys(store())) await del(key, store());
-      written.clear();
     },
   };
 }

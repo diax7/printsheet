@@ -73,7 +73,29 @@ function sceneBox(obj: FabricObject): Box {
   };
 }
 
-export function mountCanvas(store: Store, prefs: () => Prefs, elements: {
+/** A hatched red square shown where an image could not be drawn on screen. */
+function placeholder(): HTMLCanvasElement {
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const ctx = c.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = 'rgba(184, 50, 42, 0.25)';
+    ctx.fillRect(0, 0, 64, 64);
+    ctx.strokeStyle = '#b8322a';
+    ctx.lineWidth = 4;
+    ctx.strokeRect(2, 2, 60, 60);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.lineTo(64, 64);
+    ctx.moveTo(64, 0);
+    ctx.lineTo(0, 64);
+    ctx.stroke();
+  }
+  return c;
+}
+
+export function mountCanvas(store: Store, prefs: () => Prefs, onPreviewError: (name: string) => void, elements: {
   scroller: HTMLElement;
   viewport: HTMLElement;
   spacer: HTMLElement;
@@ -93,6 +115,7 @@ export function mountCanvas(store: Store, prefs: () => Prefs, elements: {
   canvas.fireMiddleClick = false;
 
   const objects = new Map<string, DesignObject>();
+  const failedPreviews = new Set<string>();
   let zoom = 1;
   let syncing = false;
   let guides: Guide[] = [];
@@ -195,8 +218,13 @@ export function mountCanvas(store: Store, prefs: () => Prefs, elements: {
     if (selected.length === 1) {
       canvas.setActiveObject(selected[0] as DesignObject);
     } else if (selected.length > 1) {
+      // A group holding a locked design cannot be dragged (Fabric would move it with the rest).
+      const anyLocked = store.get().sheet.designs.some((d) => d.locked && ids.includes(d.id));
       const group = new ActiveSelection(selected, {
         canvas,
+        lockMovementX: anyLocked,
+        lockMovementY: anyLocked,
+        hoverCursor: anyLocked ? 'not-allowed' : 'move',
         // Multi-selections only move: no scaling or rotating a mixed group (that would skew).
         hasControls: false,
         lockRotation: true,
@@ -227,12 +255,23 @@ export function mountCanvas(store: Store, prefs: () => Prefs, elements: {
         let obj = objects.get(d.id);
         if (!obj) {
           const preview = readyPreview(d.assetId);
-          if (!preview) {
+          if (!preview && !failedPreviews.has(d.assetId)) {
             const asset = assets.get(d.assetId);
-            if (asset) void loadPreview(asset).then(() => sync());
+            if (asset) {
+              loadPreview(asset).then(
+                () => sync(),
+                () => {
+                  failedPreviews.add(d.assetId);
+                  onPreviewError(asset.name);
+                  sync();
+                },
+              );
+            }
             return;
           }
-          obj = createObject(d, preview.canvas);
+          // A design whose preview failed still prints, so it must still be visible: draw a
+          // marked placeholder of the right size instead of leaving it off the screen.
+          obj = createObject(d, preview ? preview.canvas : placeholder());
           objects.set(d.id, obj);
           canvas.add(obj);
         } else {
@@ -257,9 +296,10 @@ export function mountCanvas(store: Store, prefs: () => Prefs, elements: {
     return id ? store.get().sheet.designs.find((d) => d.id === id) : undefined;
   }
 
-  function commitGesture(): void {
+  /** The model change for the gesture that just ended, read from the canvas. */
+  function gesturePatches(): Map<string, Partial<Design>> | null {
     const active = canvas.getActiveObject();
-    if (!active) return;
+    if (!active) return null;
     const patches = new Map<string, Partial<Design>>();
     if (active instanceof ActiveSelection) {
       // Children carry positions relative to the group: map each centre through the group's
@@ -273,7 +313,7 @@ export function mountCanvas(store: Store, prefs: () => Prefs, elements: {
       }
     } else {
       const d = designOf(active);
-      if (!d) return;
+      if (!d) return null;
       const el = (active as FabricImage).getElement() as HTMLCanvasElement;
       patches.set(d.id, {
         xMm: active.left,
@@ -283,7 +323,7 @@ export function mountCanvas(store: Store, prefs: () => Prefs, elements: {
         heightMm: el.height * active.scaleY,
       });
     }
-    store.commit(updateDesigns(store.get().sheet, patches));
+    return patches;
   }
 
   /**
@@ -332,7 +372,12 @@ export function mountCanvas(store: Store, prefs: () => Prefs, elements: {
   canvas.on('object:moving', ({ target }) => onMoving(target));
   canvas.on('object:modified', () => {
     guides = [];
-    commitGesture();
+    // Fabric fires this while it is still finishing the transform; committing right here makes
+    // sync() drop and rebuild the selection mid-transform, which re-fires events in a loop.
+    // Read the result now, commit just after Fabric is done. Events we caused are ignored.
+    if (syncing) return;
+    const patches = gesturePatches();
+    if (patches?.size) queueMicrotask(() => store.commit(updateDesigns(store.get().sheet, patches)));
   });
   canvas.on('mouse:up', () => {
     if (guides.length) {
