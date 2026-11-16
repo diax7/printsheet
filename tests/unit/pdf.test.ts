@@ -16,7 +16,7 @@ function pngBytes(w: number, h: number, alpha = 255): Uint8Array {
 }
 
 function asset(id: string, w = 40, h = 20, hasTransparency = true): ImageAsset {
-  return { id, name: `${id}.png`, bytes: pngBytes(w, h, hasTransparency ? 128 : 255), widthPx: w, heightPx: h, hasTransparency };
+  return { id, name: `${id}.png`, blob: new Blob([new Uint8Array(pngBytes(w, h, hasTransparency ? 128 : 255))], { type: 'image/png' }), widthPx: w, heightPx: h, hasTransparency };
 }
 
 function design(id: string, over: Partial<Design> = {}): Design {
@@ -38,7 +38,7 @@ function design(id: string, over: Partial<Design> = {}): Design {
 
 /** Node pixel source: decode the PNG, resize by nearest neighbour when asked. */
 const nodePixels: PixelSource = async (a, width, height) => {
-  const png = decode(a.bytes);
+  const png = decode(new Uint8Array(await a.blob.arrayBuffer()));
   const src = png.data;
   const out = new Uint8ClampedArray(width * height * 4);
   for (let y = 0; y < height; y++) {

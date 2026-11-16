@@ -6,3 +6,4 @@ spike/
 test-results/
 playwright-report/
 *.log
+tests/fixtures/out/

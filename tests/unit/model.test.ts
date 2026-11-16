@@ -17,7 +17,7 @@ function asset(over: Partial<ImageAsset> = {}): ImageAsset {
   return {
     id: 'a1',
     name: 'logo.png',
-    bytes: new Uint8Array(),
+    blob: new Blob(),
     widthPx: 3000,
     heightPx: 1500,
     hasTransparency: true,
@@ -175,5 +175,17 @@ describe('checks', () => {
     expect(exportBlocker(sheet([]))).toMatch(/empty/i);
     expect(exportBlocker(sheet([design({ yMm: 4960 })]))).toMatch(/5 m/);
     expect(exportBlocker(sheet([design({ yMm: 4940 })]))).toBeNull();
+  });
+
+  it('blocks export while a design crosses the sheet edge, naming it', () => {
+    const s = sheet([design({ name: 'Big logo', xMm: 560 }), design({ id: 'd2', name: 'Fine', xMm: 300 })]);
+    const message = exportBlocker(s);
+    expect(message).toMatch(/Big logo/);
+    expect(message).not.toMatch(/Fine/);
+  });
+
+  it('does not block export for warnings that still print correctly', () => {
+    const s = sheet([design({ xMm: 100 }), design({ id: 'd2', xMm: 202 })]);
+    expect(exportBlocker(s)).toBeNull();
   });
 });

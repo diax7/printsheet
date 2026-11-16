@@ -10,7 +10,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint --deny-warnings src tests",
-    "e2e": "playwright test"
+    "e2e": "playwright test",
+    "fixtures": "node --experimental-strip-types tests/fixtures/make-fixtures.ts"
   },
   "dependencies": {
     "fabric": "^7.4.0",

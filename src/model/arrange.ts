@@ -6,6 +6,7 @@
  */
 import { contentLengthMm, footprint, type Box } from '@/model/geometry';
 import { normalizeAngle } from '@/model/ops';
+import { Packer } from '@/model/packer';
 import type { Design, Sheet } from '@/model/types';
 
 export interface ArrangeOptions {
@@ -19,30 +20,8 @@ interface Size {
 
 const EPS = 1e-6;
 
-function boxesKeepGap(a: Box, b: Box, gap: number): boolean {
-  return (
-    a.maxX + gap <= b.minX + EPS ||
-    b.maxX + gap <= a.minX + EPS ||
-    a.maxY + gap <= b.minY + EPS ||
-    b.maxY + gap <= a.minY + EPS
-  );
-}
-
-/** Highest-then-leftmost top-left corner where a box of `size` fits, or null if none. */
-function findSpot(size: Size, obstacles: readonly Box[], widthMm: number, gap: number): Box | null {
-  if (size.w > widthMm + EPS) return null;
-  const xs = [0, ...obstacles.map((o) => o.maxX + gap)].filter((x) => x + size.w <= widthMm + EPS);
-  const ys = [0, ...obstacles.map((o) => o.maxY + gap)];
-  const uniqueXs = [...new Set(xs)].toSorted((a, b) => a - b);
-  const uniqueYs = [...new Set(ys)].toSorted((a, b) => a - b);
-  for (const y of uniqueYs) {
-    for (const x of uniqueXs) {
-      const candidate = { minX: x, minY: y, maxX: x + size.w, maxY: y + size.h };
-      if (obstacles.every((o) => boxesKeepGap(candidate, o, gap))) return candidate;
-    }
-  }
-  return null;
-}
+/** The most copies one "Add copies" can make; more is almost certainly a typing slip. */
+export const MAX_COPIES = 500;
 
 /** Move a design so its footprint's top-left lands on the spot. */
 function moveTo(d: Design, spot: Box): Design {
@@ -58,7 +37,8 @@ function sizeOf(d: Design): Size {
 /** Place `items` one by one around `fixed`; returns the placed designs in input order. */
 function fill(items: readonly Design[], fixed: readonly Design[], sheet: Sheet, rotate: boolean): Design[] {
   const { sheetWidthMm: width, gapMm: gap } = sheet.settings;
-  const obstacles = fixed.map(footprint);
+  const packer = new Packer(width, gap, fixed.map(footprint));
+  let lowest = Math.max(0, ...fixed.map((d) => footprint(d).maxY + gap));
   const order = items
     .map((d, index) => ({ d, index, size: sizeOf(d) }))
     .toSorted((a, b) => Math.max(b.size.w, b.size.h) - Math.max(a.size.w, a.size.h) || b.size.h - a.size.h || a.index - b.index);
@@ -67,7 +47,8 @@ function fill(items: readonly Design[], fixed: readonly Design[], sheet: Sheet, 
     const options = rotate ? [d, { ...d, angleDeg: normalizeAngle(d.angleDeg + 90) }] : [d];
     let best: { design: Design; spot: Box } | null = null;
     for (const option of options) {
-      const spot = findSpot(sizeOf(option), obstacles, width, gap);
+      const size = sizeOf(option);
+      const spot = packer.find(size.w, size.h);
       if (!spot) continue;
       if (!best || spot.maxY < best.spot.maxY - EPS || (Math.abs(spot.maxY - best.spot.maxY) < EPS && spot.minX < best.spot.minX)) {
         best = { design: option, spot };
@@ -75,11 +56,12 @@ function fill(items: readonly Design[], fixed: readonly Design[], sheet: Sheet, 
     }
     // A design wider than the sheet in every orientation is placed at the left edge below
     // everything, where the "outside" warning will point it out.
-    const fallbackY = Math.max(0, ...obstacles.map((o) => o.maxY + gap));
     const result = best
       ? moveTo(best.design, best.spot)
-      : moveTo(d, { minX: 0, minY: fallbackY, maxX: 0, maxY: 0 });
-    obstacles.push(footprint(result));
+      : moveTo(d, { minX: 0, minY: lowest, maxX: 0, maxY: 0 });
+    const box = footprint(result);
+    packer.add(box);
+    lowest = Math.max(lowest, box.maxY + gap);
     placed.set(index, result);
   }
   return items.map((_, i) => placed.get(i) as Design);
@@ -123,11 +105,7 @@ export function placeCopies(
 ): { sheet: Sheet; newIds: string[] } {
   const original = sheet.designs.find((d) => d.id === id);
   if (!original || count < 1) return { sheet, newIds: [] };
-  const copies = Array.from({ length: count }, () => ({ ...original, id: newId(), locked: false }));
-  const placed: Design[] = [];
-  for (const copy of copies) {
-    const [result] = fill([copy], [...sheet.designs, ...placed], sheet, false);
-    if (result) placed.push(result);
-  }
+  const copies = Array.from({ length: Math.min(count, MAX_COPIES) }, () => ({ ...original, id: newId(), locked: false }));
+  const placed = fill(copies, sheet.designs, sheet, false);
   return { sheet: { ...sheet, designs: [...sheet.designs, ...placed] }, newIds: placed.map((d) => d.id) };
 }

@@ -2,11 +2,15 @@
  * The sheet model. Every length is in millimetres; the screen is only a view of this.
  */
 
-/** An uploaded image after trimming. `bytes` is the full-resolution trimmed PNG. */
+/**
+ * An uploaded image after trimming. `blob` is the full-resolution trimmed PNG (8-bit sRGB, every
+ * import is re-encoded through a canvas so PDF and PNG exports decode it the same way). A Blob,
+ * not bytes: it posts to the export worker by reference and IndexedDB stores it natively.
+ */
 export interface ImageAsset {
   id: string;
   name: string;
-  bytes: Uint8Array;
+  blob: Blob;
   widthPx: number;
   heightPx: number;
   /** False when the image has no transparent pixel at all (prints as a solid block). */
@@ -71,7 +75,8 @@ export interface Point {
 
 export const MAX_SHEET_LENGTH_MM = 5000;
 export const MIN_WIDTH_MM = 100;
-export const MAX_WIDTH_MM = 3000;
+/** 160 cm: wider than any DTF roll, and inside Chromium canvas limits at 600 DPI. */
+export const MAX_WIDTH_MM = 1600;
 export const PLACEMENT_DPI = 300;
 
 export const DEFAULT_SETTINGS: Settings = {
