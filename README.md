@@ -74,7 +74,7 @@ for a longer job, make a second sheet.
 
 ## Use it offline
 
-Download `index.html` from the latest [release](../../releases) (or build it, below) and open it
+Download `printsheet.html` from the [latest release](https://github.com/diax7/printsheet/releases/latest) (or build it, below) and open it
 from your computer. Everything works the same, without an internet connection.
 
 ## Development

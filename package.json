@@ -1,5 +1,5 @@
 {
-  "name": "dtf-sheet-designer",
+  "name": "printsheet",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -37,5 +37,10 @@
   },
   "engines": {
     "node": ">=22.12.0"
-  }
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/diax7/printsheet.git"
+  },
+  "homepage": "https://printsheet.dhia.app"
 }
