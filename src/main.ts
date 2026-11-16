@@ -450,6 +450,44 @@ function openPresetDialog(): void {
   name.focus();
 }
 
+/* ---------- About ---------- */
+
+const REPO = 'https://github.com/diax7/printsheet';
+
+/** A link that opens in a new tab and tells the other site nothing about this page. */
+function link(href: string, text: string): HTMLAnchorElement {
+  return el('a', { href, target: '_blank', rel: 'noopener noreferrer', text });
+}
+
+byId('about').addEventListener('click', () => {
+  const dialog = byId<HTMLDialogElement>('about-dialog');
+  const close = el('button', { class: 'btn btn-outline', type: 'button', text: 'Close' });
+  close.addEventListener('click', () => dialog.close());
+  dialog.replaceChildren(
+    el(
+      'div',
+      { class: 'dialog-body' },
+      el('h2', { id: 'about-title', text: `PrintSheet ${__APP_VERSION__}` }),
+      el('p', {
+        class: 'lead',
+        text: 'Lay out designs on a DTF film sheet with exact sizes, then export a print-ready PDF or PNG.',
+      }),
+      el('p', {
+        text: 'Everything happens in this browser. Your images are never uploaded: the page has no server and cannot make network requests.',
+      }),
+      el(
+        'p',
+        {},
+        'Free and open source under the MIT licence. Source code, instructions and the licences of the bundled libraries, typeface and colour profile: ',
+        link(REPO, 'github.com/diax7/printsheet'),
+        '.',
+      ),
+    ),
+    el('div', { class: 'dialog-actions' }, close),
+  );
+  dialog.showModal();
+});
+
 /* ---------- Keyboard ---------- */
 
 document.addEventListener('keydown', (event) => {

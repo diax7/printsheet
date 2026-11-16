@@ -820,6 +820,23 @@ input[aria-invalid='true'] {
   margin-inline-start: auto;
 }
 
+.link-btn {
+  border: 0;
+  background: none;
+  padding: 0;
+  color: var(--accent-strong);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+.dialog a {
+  color: var(--accent-strong);
+}
+
 .busy {
   color: var(--accent-strong);
   font-weight: 600;

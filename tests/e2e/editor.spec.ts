@@ -385,3 +385,14 @@ test('corners on screen match the model for plain, rotated and flipped designs',
     });
   }
 });
+
+test('About shows the version, the privacy promise and the source link', async ({ page }) => {
+  await page.click('#about');
+  const dialog = page.locator('#about-dialog');
+  await expect(dialog).toContainText(/PrintSheet \d+\.\d+\.\d+/);
+  await expect(dialog).toContainText('never uploaded');
+  await expect(dialog.getByRole('link', { name: 'github.com/diax7/printsheet' })).toHaveAttribute(
+    'rel',
+    'noopener noreferrer',
+  );
+});
