@@ -23,7 +23,7 @@ pdfjs-dist (test-only, independent PDF renderer), fast-png (test-only), oxlint.
 ## Global Constraints
 
 - Geometry in mm. 1 in = 25.4 mm; 1 pt = 25.4/72 mm. Sizes shown in cm with one decimal.
-- Sheet width 100..3000 mm; default preset "DTF 58 cm" = 580 mm; built-in "DTF 60 cm" = 600 mm.
+- Sheet width 100..1600 mm; default preset "DTF 58 cm" = 580 mm; built-in "DTF 60 cm" = 600 mm.
 - Cutting gap default 5 mm. DPI levels: >= 300 good, 150..299 ok, < 150 low.
 - Length (Auto) = lowest footprint edge rounded up to the next 10 mm; max 5000 mm.
 - New image: 300 DPI size, scaled to fit the sheet width.
@@ -43,6 +43,70 @@ pdfjs-dist (test-only, independent PDF renderer), fast-png (test-only), oxlint.
 6. PDF vs PNG disagreement (y flip, rotation sign, mirror, soft mask) → caught by rendering the
    PDF with an independent renderer and comparing with the PNG.
 
+## Amendments after CTO plan review (round 1, 80/100)
+
+These override anything below that disagrees.
+
+- **A1 Canvas = viewport (M1).** The Fabric canvas is the size of the visible area only. A
+  spacer element inside a scroll container has the sheet's full zoomed size; on scroll, the
+  viewport transform is set to `[z, 0, 0, z, -scrollLeft + margin, -scrollTop + margin]`. Rulers
+  read the same transform. Nothing ever allocates a canvas the size of the sheet.
+- **A2 Sync rules (M2).** (a) On `object:modified`, read each object's absolute transform with
+  `calcTransformMatrix()` + `util.qrDecompose`, never `left`/`top` of selection children.
+  (b) Multi-selections are move-only (`lockScalingX/Y`, `lockRotation`, no controls); single
+  objects get uniform scaling and rotation; `lockScalingFlip: true`. (c) Store→view: when the
+  objects being written are inside an ActiveSelection, discard it, write, then rebuild it from
+  the same ids. (d) Selection loop guard: compare id sets before acting. (e) One history entry
+  per gesture (`object:modified`); arrow-key nudges within 600 ms merge into one entry.
+  (f) `originX/originY: 'center'` set explicitly. **Test:** in the browser, every Fabric
+  object's `getCoords()` equals `corners(d)` for plain, 30°, flipped and 30° + flipped designs.
+- **A3 Canvas limits (M3).** `MAX_WIDTH_MM = 1600`. Constants `MAX_CANVAS_SIDE = 32000` px and
+  `STRIP_AREA = 16_777_216` px. PNG export blocked when `width px > MAX_CANVAS_SIDE` ("lower
+  the DPI or export a PDF"); strip rows = `floor(STRIP_AREA / widthPx)`. Import refuses images
+  over 16384 px on a side or 2^28 px in area. A sentinel pixel is read back after rendering each
+  strip that has content, and after each import decode; a blank result throws a clear error.
+- **A4 Memory (M4).** `ImageAsset.blob: Blob` (done). PNG export decodes an asset when the strip
+  cursor reaches its first design (at the size it is needed, `createImageBitmap(blob,
+  { resizeWidth, resizeHeight, resizeQuality: 'high' })`) and closes it after its last row.
+- **A5 Project file (M5).** Binary container: `"PSHEET01"` (8 bytes) + u32 header length +
+  header JSON (`{ version: 1, sheet, assets: [{ id, name, widthPx, heightPx, hasTransparency,
+  offset, size }] }`) + the asset PNG blobs back to back. `parseProject` validates: magic,
+  version (newer → "made by a newer PrintSheet"), header length, every number finite and in range,
+  offsets inside the file, every `assetId` present; names are only ever shown via `textContent`.
+- **A6 Autosave (M6).** IndexedDB keys `asset:<id>` (written once, when added) and `sheet`
+  (layout + asset ids, debounced 500 ms). Assets not referenced by the sheet or the undo history
+  are deleted after a successful write. `navigator.storage.persist()` requested once. A second
+  open tab is detected with a `BroadcastChannel` ping and shown as a warning banner.
+- **A7 Cross-check (M7).** Runs over http (`vite preview`), pdfjs-dist renders on a transparent
+  background. Legs: (1) ground truth: the PNG's opaque bounding box per placed fixture equals
+  `footprint(d)` in px ±1; (2) PDF (RGB) vs PNG: alpha IoU ≥ 0.98 and mean colour within 6/255;
+  (3) CMYK: alpha IoU only, plus channels checked in the unit test; (4) mirror oracle: mirrored
+  PNG equals the unmirrored PNG flipped; cases include 30° + flipX.
+- **A8 Speed (M8).** Done: packer with row sweep, sweep-and-prune checks, `MAX_COPIES = 500`,
+  budget tests at 400 designs (arrange < 300 ms, with rotation < 900 ms, checks < 20 ms).
+  Algorithm is bottom-left fill, not shelf packing.
+- **A9 Edge blocks export (M9).** Done. In Fixed mode an export longer than the fixed length
+  says so in the dialog.
+- **A10 Worker (minor 1, 2).** `import ExportWorker from '@/export/worker?worker&inline'`, Vite
+  `worker.format: 'iife'` set explicitly; client handles `error` and `messageerror`; Cancel
+  terminates the worker. Import (decode, trim, encode, preview) also runs in a worker. The first
+  Phase 5 browser test is a real export from `file://`.
+- **A11 Assets (minor 4, 5, NIT).** Every import is re-encoded through a canvas (8-bit sRGB) on
+  purpose. One preview bitmap per asset shared by all copies. Identical imports are deduplicated
+  by SHA-256 of the decoded trimmed PNG.
+- **A12 Deny by default (minor 8).** `vercel.json` CSP: `default-src 'none'; script-src
+  'unsafe-inline'; style-src 'unsafe-inline'; img-src blob: data:; worker-src blob:;
+  connect-src blob: data:; font-src data:; base-uri 'none'; form-action 'none';
+  frame-ancestors 'none'`. The ICC profile is inlined and decoded without fetch. e2e asserts
+  zero requests leave the page.
+- **A13 Public repo (minor 9, 10).** Before going public the history is squashed so no early
+  draft with personal details is published; one-job GitHub Actions workflow (lint, types, unit,
+  build, Playwright) with actions pinned by SHA, `persist-credentials: false`, least
+  privilege; Dependabot monthly with cooldown. THIRD_PARTY_NOTICES says where to get
+  jsColorEngine's source (MPL-2.0 §3.2).
+- **Ruling: default export format stays PDF** (the owner asked for "one PDF file"); the dialog
+  remembers the last choice and its help text says many DTF shops prefer PNG.
+
 ## File map
 
 ```
@@ -53,7 +117,7 @@ src/model/types.ts         Sheet, Design, ImageAsset, Settings, Preset, ExportOp
 src/model/units.ts         mm/pt/px conversions, formatting
 src/model/geometry.ts      corners, footprint, length, DPI, polygon distance, initial size
 src/model/checks.ts        findIssues, exportBlocker
-src/model/arrange.ts       auto-arrange (shelf packing), add-copies placement
+src/model/arrange.ts       auto-arrange (bottom-left fill via src/model/packer.ts), add copies
 src/model/align.ts         align and distribute
 src/model/ops.ts           pure sheet operations (add, update, remove, duplicate, reorder, flip)
 src/store/store.ts         state + subscribe + history integration

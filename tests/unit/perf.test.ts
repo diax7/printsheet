@@ -25,13 +25,17 @@ function randomSheet(n: number, seed: number): Sheet {
     yMm: rand() * 2000,
     widthMm: 20 + rand() * 120,
     heightMm: 20 + rand() * 120,
-    angleDeg: 0,
+    // One in five rotated, so the rotated-footprint branches are part of the budget.
+    angleDeg: rand() < 0.2 ? 30 : 0,
     flipX: false,
     flipY: false,
     locked: false,
   }));
   return { designs, settings: { ...DEFAULT_SETTINGS } };
 }
+
+/** Shared CI runners are slower and noisier than a desktop; budgets stretch there. */
+const BUDGET_FACTOR = process.env['CI'] ? 3 : 1;
 
 function time(fn: () => void): number {
   const start = performance.now();
@@ -47,18 +51,18 @@ describe('performance budgets (400 designs)', () => {
   it('auto-arranges 400 designs in under 300 ms', () => {
     const s = randomSheet(400, 1);
     autoArrange(randomSheet(50, 9), 'all', { allowRotate: false });
-    expect(time(() => autoArrange(s, 'all', { allowRotate: false }))).toBeLessThan(300);
+    expect(time(() => autoArrange(s, 'all', { allowRotate: false }))).toBeLessThan(300 * BUDGET_FACTOR);
   });
 
   it('auto-arranges 400 designs with rotation in under 900 ms', () => {
     const s = randomSheet(400, 2);
-    expect(time(() => autoArrange(s, 'all', { allowRotate: true }))).toBeLessThan(900);
+    expect(time(() => autoArrange(s, 'all', { allowRotate: true }))).toBeLessThan(900 * BUDGET_FACTOR);
   });
 
   it('checks 400 designs for issues in under 20 ms', () => {
     const s = autoArrange(randomSheet(400, 3), 'all', { allowRotate: false });
     findIssues(s, assets);
-    expect(time(() => findIssues(s, assets))).toBeLessThan(20);
+    expect(time(() => findIssues(s, assets))).toBeLessThan(20 * BUDGET_FACTOR);
   });
 
   it('adds copies up to the cap and no further', () => {
@@ -74,6 +78,6 @@ describe('performance budgets (400 designs)', () => {
       result = placeCopies(s, 'd', MAX_COPIES + 50, () => `c${n++}`);
     });
     expect(result?.newIds).toHaveLength(MAX_COPIES);
-    expect(ms).toBeLessThan(1500);
+    expect(ms).toBeLessThan(1500 * BUDGET_FACTOR);
   });
 });
