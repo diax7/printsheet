@@ -1,0 +1,84 @@
+/// <reference lib="webworker" />
+/**
+ * Import worker: decode, size-check, trim and re-encode one image at a time, off the main
+ * thread so an 8000 px image does not freeze the editor.
+ *
+ * Every import is re-encoded through a canvas as an 8-bit sRGB PNG on purpose: PNGs with colour
+ * profiles, gamma chunks or 16-bit channels then decode identically for the screen, the PNG
+ * export and the PDF export. (Cost: JPGs grow into larger PNGs; very faint pixels round.)
+ */
+import { hasTransparentPixels, trimBounds } from '@/image/trim';
+
+export interface ImportRequest {
+  id: number;
+  file: Blob;
+  name: string;
+}
+
+export type ImportResponse =
+  | {
+      id: number;
+      ok: true;
+      blob: Blob;
+      widthPx: number;
+      heightPx: number;
+      hasTransparency: boolean;
+      hash: string;
+    }
+  | { id: number; ok: false; message: string };
+
+/** Chromium returns blank pixels, not an error, past these sizes; refuse instead. */
+export const MAX_IMPORT_SIDE = 16384;
+export const MAX_IMPORT_AREA = 2 ** 28;
+
+async function sha256(blob: Blob): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
+  return Array.from(new Uint8Array(digest).subarray(0, 12), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function importOne(file: Blob, name: string): Promise<Omit<Extract<ImportResponse, { ok: true }>, 'id' | 'ok'>> {
+  let bitmap: ImageBitmap;
+  try {
+    bitmap = await createImageBitmap(file, { premultiplyAlpha: 'none', colorSpaceConversion: 'default' });
+  } catch {
+    throw new Error(`"${name}" could not be read as an image. Use a PNG, JPG or WebP file.`);
+  }
+  try {
+    const { width, height } = bitmap;
+    if (width > MAX_IMPORT_SIDE || height > MAX_IMPORT_SIDE || width * height > MAX_IMPORT_AREA) {
+      throw new Error(`"${name}" is ${width} × ${height} px, larger than the ${MAX_IMPORT_SIDE} px this tool can handle. Make it smaller and try again.`);
+    }
+    const full = new OffscreenCanvas(width, height);
+    const ctx = full.getContext('2d', { willReadFrequently: true });
+    if (!ctx) throw new Error('This browser cannot process images here.');
+    ctx.drawImage(bitmap, 0, 0);
+    const pixels = ctx.getImageData(0, 0, width, height).data;
+    const box = trimBounds(pixels, width, height);
+    if (!box) throw new Error(`"${name}" is fully transparent, so there is nothing to print.`);
+
+    const trimmed = new OffscreenCanvas(box.w, box.h);
+    const tctx = trimmed.getContext('2d');
+    if (!tctx) throw new Error('This browser cannot process images here.');
+    tctx.drawImage(bitmap, -box.x, -box.y);
+    const cropped = ctx.getImageData(box.x, box.y, box.w, box.h).data;
+    const blob = await trimmed.convertToBlob({ type: 'image/png' });
+    return {
+      blob,
+      widthPx: box.w,
+      heightPx: box.h,
+      hasTransparency: hasTransparentPixels(cropped),
+      hash: await sha256(blob),
+    };
+  } finally {
+    bitmap.close();
+  }
+}
+
+self.addEventListener('message', (event: MessageEvent<ImportRequest>) => {
+  const { id, file, name } = event.data;
+  importOne(file, name).then(
+    (result) => self.postMessage({ id, ok: true, ...result } satisfies ImportResponse),
+    (error: unknown) =>
+      self.postMessage({ id, ok: false, message: error instanceof Error ? error.message : String(error) } satisfies ImportResponse),
+  );
+});
