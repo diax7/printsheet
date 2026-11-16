@@ -4,8 +4,11 @@
  * file cannot put the editor in an impossible state.
  */
 import {
+  MAX_DESIGNS,
   MAX_SHEET_LENGTH_MM,
+  MAX_SIZE_MM,
   MAX_WIDTH_MM,
+  MIN_SIZE_MM,
   MIN_WIDTH_MM,
   type Design,
   type Settings,
@@ -19,10 +22,9 @@ export class InvalidSheetError extends Error {
   }
 }
 
-/** Largest coordinate or size accepted, in mm (well beyond any real sheet). */
-const LIMIT_MM = 100_000;
+/** Largest coordinate accepted, in mm (well beyond any real sheet). */
+const LIMIT_MM = 1_000_000;
 const MAX_NAME = 300;
-const MAX_DESIGNS = 5000;
 
 function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -72,8 +74,8 @@ function validateDesign(v: unknown, index: number, assetIds: ReadonlySet<string>
     name: text(v['name'], `${at} name`),
     xMm: num(v['xMm'], `${at} x`, -LIMIT_MM, LIMIT_MM),
     yMm: num(v['yMm'], `${at} y`, -LIMIT_MM, LIMIT_MM),
-    widthMm: num(v['widthMm'], `${at} width`, 0.1, LIMIT_MM),
-    heightMm: num(v['heightMm'], `${at} height`, 0.1, LIMIT_MM),
+    widthMm: num(v['widthMm'], `${at} width`, MIN_SIZE_MM, MAX_SIZE_MM),
+    heightMm: num(v['heightMm'], `${at} height`, MIN_SIZE_MM, MAX_SIZE_MM),
     angleDeg: num(v['angleDeg'], `${at} angle`, -360, 360),
     flipX: bool(v['flipX'], `${at} flip`),
     flipY: bool(v['flipY'], `${at} flip`),
@@ -92,4 +94,33 @@ export function validateSheet(v: unknown, assetIds: ReadonlySet<string>): Sheet 
     throw new InvalidSheetError('two designs share an id');
   }
   return { designs, settings: validateSettings(v['settings']) };
+}
+
+/**
+ * Like validateSheet, but one bad design does not refuse the whole sheet: designs that are
+ * malformed, point at a missing image, repeat an id or go past the design limit are left out and
+ * counted. The settings and the designs list itself must still be valid.
+ */
+export function validateSheetLenient(
+  v: unknown,
+  assetIds: ReadonlySet<string>,
+): { sheet: Sheet; dropped: number } {
+  if (!isRecord(v) || !Array.isArray(v['designs'])) {
+    throw new InvalidSheetError('designs are missing');
+  }
+  const settings = validateSettings(v['settings']);
+  const designs: Design[] = [];
+  const seen = new Set<string>();
+  let dropped = 0;
+  v['designs'].forEach((raw, i) => {
+    try {
+      const d = validateDesign(raw, i, assetIds);
+      if (seen.has(d.id) || designs.length >= MAX_DESIGNS) throw new InvalidSheetError('extra');
+      seen.add(d.id);
+      designs.push(d);
+    } catch {
+      dropped++;
+    }
+  });
+  return { sheet: { designs, settings }, dropped };
 }

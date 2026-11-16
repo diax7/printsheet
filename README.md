@@ -85,7 +85,8 @@ Requires Node.js 22.12 or later.
 npm ci
 npm run dev          # local editor at http://localhost:5173
 npm test             # unit tests (Vitest)
-npm run e2e          # build, then browser tests (Playwright, Chromium)
+npm run e2e          # build, then browser tests (Playwright, Chromium): opened from disk, and
+                     # served with the hosted page's security headers
 npm run build        # dist/index.html, one self-contained file
 npm run lint && npm run typecheck && npm run format:check
 ```

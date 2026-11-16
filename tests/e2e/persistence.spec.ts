@@ -64,6 +64,62 @@ test('saves a project file and opens it again exactly', async ({ page }, info) =
   );
 });
 
+test('a 1 px image and a hairline survive a reload and a project round trip', async ({
+  page,
+}, info) => {
+  await addImages(page, ['f-shape.png', 'pixel.png', 'hairline.png']);
+  await expect(page.locator('#save-status')).toHaveText('Saved in this browser');
+  const before = await state(page);
+  await page.reload();
+  await page.waitForSelector('body[data-ready="true"]');
+  await expect(page.locator('.design-item')).toHaveCount(3);
+  expect((await state(page)).sheet).toEqual(before.sheet);
+
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.click('#save-project'),
+  ]);
+  const file = path.join(info.outputDir, download.suggestedFilename());
+  await download.saveAs(file);
+  await page.click('#new-sheet');
+  await page.getByRole('button', { name: 'Start new sheet' }).click();
+  await page.setInputFiles('#project-input', file);
+  await expect(page.locator('.design-item')).toHaveCount(3);
+  expect((await state(page)).sheet).toEqual(before.sheet);
+});
+
+test('a tiny typed size still saves and reopens', async ({ page }) => {
+  await addImages(page, ['f-shape.png']);
+  await typeField(page, '#insp-width', '0.005');
+  await expect(page.locator('#save-status')).toHaveText('Saved in this browser');
+  await page.reload();
+  await page.waitForSelector('body[data-ready="true"]');
+  await expect(page.locator('.design-item')).toHaveCount(1);
+});
+
+test('says so clearly when the browser has no room to save', async ({ page }) => {
+  await page.addInitScript(() => {
+    const original = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function put(
+      this: IDBObjectStore,
+      ...args: Parameters<typeof original>
+    ) {
+      if ((window as unknown as { failSaves?: boolean }).failSaves) {
+        throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      }
+      return original.apply(this, args);
+    };
+  });
+  await page.reload();
+  await page.waitForSelector('body[data-ready="true"]');
+  await page.evaluate(() => {
+    (window as unknown as { failSaves?: boolean }).failSaves = true;
+  });
+  await addImages(page, ['f-shape.png']);
+  await expect(page.locator('#save-status')).toContainText('out of storage space');
+  await expect(page.locator('.toast.error')).toContainText('out of storage space');
+});
+
 test('asks before replacing the sheet, and keeps it on cancel', async ({ page }) => {
   await addImages(page, ['f-shape.png']);
   await page.click('#new-sheet');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hasTransparentPixels, trimBounds } from '@/image/trim';
+import { hasTransparentPixelsIn, trimBounds } from '@/image/trim';
 
 /** A w×h RGBA image, fully transparent, with the listed pixels set to the given alpha. */
 function image(
@@ -59,14 +59,24 @@ describe('trimBounds', () => {
   });
 });
 
-describe('hasTransparentPixels', () => {
+describe('hasTransparentPixelsIn the whole image', () => {
   it('is false for a fully opaque image', () => {
-    expect(hasTransparentPixels(filled(3, 3, 255))).toBe(false);
+    expect(hasTransparentPixelsIn(filled(3, 3, 255), 3, { x: 0, y: 0, w: 3, h: 3 })).toBe(false);
   });
 
   it('is true when any pixel is not fully opaque', () => {
     const data = filled(3, 3, 255);
     data[4 * 4 + 3] = 254;
-    expect(hasTransparentPixels(data)).toBe(true);
+    expect(hasTransparentPixelsIn(data, 3, { x: 0, y: 0, w: 3, h: 3 })).toBe(true);
+  });
+});
+
+describe('hasTransparentPixelsIn', () => {
+  it('looks only inside the box', () => {
+    // 4×4, fully opaque except one transparent pixel at (0, 0).
+    const data = filled(4, 4, 255);
+    data[3] = 0;
+    expect(hasTransparentPixelsIn(data, 4, { x: 1, y: 1, w: 3, h: 3 })).toBe(false);
+    expect(hasTransparentPixelsIn(data, 4, { x: 0, y: 0, w: 2, h: 2 })).toBe(true);
   });
 });

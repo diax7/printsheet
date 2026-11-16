@@ -3,7 +3,7 @@
  * which is what makes undo/redo a simple stack of snapshots.
  */
 import { footprint, unionFootprint } from '@/model/geometry';
-import type { Design, Sheet } from '@/model/types';
+import { MAX_DESIGNS, type Design, type Sheet } from '@/model/types';
 
 export type ReorderTarget = 'forward' | 'back' | 'front' | 'bottom';
 
@@ -163,4 +163,9 @@ export function moveOntoSheet(sheet: Sheet, ids: readonly string[]): Sheet {
       return next;
     }),
   };
+}
+
+/** How many more designs the sheet can hold before the design limit. */
+export function roomForDesigns(sheet: Sheet): number {
+  return Math.max(0, MAX_DESIGNS - sheet.designs.length);
 }

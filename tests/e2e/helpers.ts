@@ -5,7 +5,7 @@
  */
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { expect, type Download, type Page } from '@playwright/test';
+import { expect, test, type Download, type Page } from '@playwright/test';
 import type { AppState } from '@/store/store';
 import type { Design } from '@/model/types';
 
@@ -26,8 +26,13 @@ export function collectErrors(page: Page): string[] {
   return errors;
 }
 
+/** The page under test: a deployed copy if PRINTSHEET_URL is set, else this project's own. */
+export function appUrl(): string {
+  return process.env['PRINTSHEET_URL'] ?? test.info().project.use.baseURL ?? APP_URL;
+}
+
 export async function openApp(page: Page): Promise<void> {
-  await page.goto(APP_URL);
+  await page.goto(appUrl());
   await page.waitForSelector('body[data-ready="true"]');
 }
 

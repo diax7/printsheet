@@ -37,10 +37,17 @@ export function trimBounds(rgba: Uint8ClampedArray, w: number, h: number): Pixel
   return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
 }
 
-/** True when at least one pixel is not fully opaque. */
-export function hasTransparentPixels(rgba: Uint8ClampedArray): boolean {
-  for (let i = 3; i < rgba.length; i += 4) {
-    if ((rgba[i] ?? 255) < 255) return true;
+/** True when a pixel inside `box` (of an image `width` pixels wide) is not fully opaque. */
+export function hasTransparentPixelsIn(
+  rgba: Uint8ClampedArray,
+  width: number,
+  box: PixelBox,
+): boolean {
+  for (let y = box.y; y < box.y + box.h; y++) {
+    const row = y * width * 4;
+    for (let x = box.x; x < box.x + box.w; x++) {
+      if ((rgba[row + x * 4 + 3] ?? 255) < 255) return true;
+    }
   }
   return false;
 }

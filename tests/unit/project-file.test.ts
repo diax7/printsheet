@@ -97,6 +97,7 @@ describe('project file', () => {
     const file = await serializeProject(sheet, assets);
     const opened = await parseProject(file);
     expect(opened.sheet).toEqual(sheet);
+    expect(opened.dropped).toBe(0);
     expect([...opened.assets.keys()]).toEqual(['a1', 'a2']);
     for (const [id, original] of assets) {
       const copy = opened.assets.get(id);
@@ -149,22 +150,30 @@ describe('project file', () => {
     await expect(parseProject(file)).rejects.toThrow(/damaged/);
   });
 
-  it('refuses a design that points at a missing image', async () => {
+  it('opens the rest of the sheet when one design points at a missing image', async () => {
     const file = await withHeader(await serializeProject(sheet, assets), (h) => {
       const s = h['sheet'] as { designs: Array<Record<string, unknown>> };
       if (s.designs[0]) s.designs[0]['assetId'] = 'nope';
     });
-    await expect(parseProject(file)).rejects.toThrow(/damaged/);
+    const opened = await parseProject(file);
+    expect(opened.sheet.designs.map((d) => d.id)).toEqual(['d2', 'd3']);
+    expect(opened.dropped).toBe(1);
   });
 
-  it('refuses impossible numbers', async () => {
+  it('opens the rest of the sheet when one design has impossible numbers', async () => {
+    for (const bad of [-5, 'NaN']) {
+      const file = await withHeader(await serializeProject(sheet, assets), (h) => {
+        const s = h['sheet'] as { designs: Array<Record<string, unknown>> };
+        if (s.designs[0]) s.designs[0]['widthMm'] = bad;
+      });
+      const opened = await parseProject(file);
+      expect(opened.sheet.designs).toHaveLength(2);
+      expect(opened.dropped).toBe(1);
+    }
+  });
+
+  it('refuses broken sheet settings', async () => {
     for (const edit of [
-      (s: { designs: Array<Record<string, unknown>>; settings: Record<string, unknown> }) => {
-        if (s.designs[0]) s.designs[0]['widthMm'] = -5;
-      },
-      (s: { designs: Array<Record<string, unknown>>; settings: Record<string, unknown> }) => {
-        if (s.designs[0]) s.designs[0]['xMm'] = 'NaN';
-      },
       (s: { designs: Array<Record<string, unknown>>; settings: Record<string, unknown> }) => {
         s.settings['sheetWidthMm'] = 50000;
       },

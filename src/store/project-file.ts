@@ -10,7 +10,7 @@
  * Images stay binary (no base64), so large projects do not hit JavaScript's string size limit,
  * and opening uses Blob slices, so images are not copied into memory twice.
  */
-import { validateSheet } from '@/model/validate';
+import { validateSheetLenient } from '@/model/validate';
 import type { ImageAsset, Sheet } from '@/model/types';
 
 export const PROJECT_MAGIC = 'PSHEET01';
@@ -105,9 +105,13 @@ function checkEntry(v: unknown, dataSize: number): AssetEntry {
   return { id, name, widthPx, heightPx, hasTransparency, offset, size };
 }
 
+/**
+ * Open a project file. Designs that cannot be used (malformed, or their image is missing) are
+ * left out and counted in `dropped`; anything wrong with the file's structure refuses it.
+ */
 export async function parseProject(
   file: Blob,
-): Promise<{ sheet: Sheet; assets: Map<string, ImageAsset> }> {
+): Promise<{ sheet: Sheet; assets: Map<string, ImageAsset>; dropped: number }> {
   const notProject = new ProjectFileError('This file is not a PrintSheet project.');
   if (file.size < 12) throw file.size >= 8 ? damaged('too short') : notProject;
   const start = new Uint8Array(await file.slice(0, 12).arrayBuffer());
@@ -142,11 +146,18 @@ export async function parseProject(
       widthPx: e.widthPx,
       heightPx: e.heightPx,
       hasTransparency: e.hasTransparency,
-      blob: file.slice(dataStart + e.offset, dataStart + e.offset + e.size, 'image/png'),
+      // Copy the bytes out of the file: a slice stays tied to it and breaks if it is moved later.
+      blob: new Blob(
+        [await file.slice(dataStart + e.offset, dataStart + e.offset + e.size).arrayBuffer()],
+        {
+          type: 'image/png',
+        },
+      ),
     });
   }
   try {
-    return { sheet: validateSheet(header['sheet'], new Set(assets.keys())), assets };
+    const { sheet, dropped } = validateSheetLenient(header['sheet'], new Set(assets.keys()));
+    return { sheet, assets, dropped };
   } catch (error) {
     throw damaged(error instanceof Error ? error.message : 'layout');
   }

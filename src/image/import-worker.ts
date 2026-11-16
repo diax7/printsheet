@@ -7,7 +7,7 @@
  * profiles, gamma chunks or 16-bit channels then decode identically for the screen, the PNG
  * export and the PDF export. (Cost: JPGs grow into larger PNGs; very faint pixels round.)
  */
-import { hasTransparentPixels, trimBounds } from '@/image/trim';
+import { hasTransparentPixelsIn, trimBounds } from '@/image/trim';
 
 export interface ImportRequest {
   id: number;
@@ -73,13 +73,17 @@ async function importOne(
     const tctx = trimmed.getContext('2d');
     if (!tctx) throw new Error('This browser cannot process images here.');
     tctx.drawImage(bitmap, -box.x, -box.y);
-    const cropped = ctx.getImageData(box.x, box.y, box.w, box.h).data;
+    // Check transparency on the pixels already read, instead of copying the crop again.
+    const hasTransparency = hasTransparentPixelsIn(pixels, width, box);
+    // Free the full-size canvas before encoding: large images hold several copies at once.
+    full.width = 0;
+    full.height = 0;
     const blob = await trimmed.convertToBlob({ type: 'image/png' });
     return {
       blob,
       widthPx: box.w,
       heightPx: box.h,
-      hasTransparency: hasTransparentPixels(cropped),
+      hasTransparency,
       hash: await sha256(blob),
     };
   } finally {

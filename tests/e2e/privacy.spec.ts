@@ -3,14 +3,14 @@
  * make a single network request beyond loading its own page.
  */
 import { expect, test } from '@playwright/test';
-import { addImages, APP_URL, exportFile, openApp } from './helpers';
+import { addImages, appUrl, exportFile, openApp } from './helpers';
 
 test('makes no network request while importing, editing and exporting', async ({ page }) => {
   const requests: string[] = [];
   page.on('request', (request) => {
     const url = request.url();
     if (url.startsWith('data:') || url.startsWith('blob:')) return;
-    if (url === APP_URL) return;
+    if (url === appUrl()) return;
     requests.push(url);
   });
   await openApp(page);

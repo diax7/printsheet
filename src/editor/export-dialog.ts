@@ -5,7 +5,7 @@
 import { exportBlocker, findIssues } from '@/model/checks';
 import { contentLengthMm, sheetLengthMm } from '@/model/geometry';
 import { formatCm } from '@/model/units';
-import type { ExportOptions, Sheet } from '@/model/types';
+import type { ExportOptions, ImageAsset, Sheet } from '@/model/types';
 import { download, ExportCancelled, startExport, type RunningExport } from '@/export/client';
 import { pngBlocker, pngSize } from '@/export/png';
 import { byId, el, toast } from '@/editor/dom';
@@ -27,6 +27,45 @@ export function safeFileName(name: string): string {
     .trim()
     .slice(0, 120);
   return cleaned.replace(/\.(pdf|png)$/i, '') || 'printsheet';
+}
+
+/** One line describing the file that will be made. */
+function summaryText(
+  sheet: Sheet,
+  assets: ReadonlyMap<string, ImageAsset>,
+  opts: ExportOptions,
+): string {
+  const length = Math.max(sheetLengthMm(sheet), contentLengthMm(sheet.designs));
+  const count = sheet.designs.length;
+  let text = `${formatCm(sheet.settings.sheetWidthMm)} × ${formatCm(length)} cm (${(length / 1000).toFixed(2)} m), ${count} design${count === 1 ? '' : 's'}`;
+  if (opts.format === 'png') {
+    const px = pngSize(sheet, opts.pngDpi);
+    text += `, ${px.widthPx} × ${px.heightPx} px`;
+  }
+  const warned = [...findIssues(sheet, assets).values()].filter((l) =>
+    l.some((i) => i.kind !== 'ok-dpi'),
+  ).length;
+  return text + (warned ? `. ${warned} with warnings.` : '.');
+}
+
+/** Advice for the current choices. */
+function notesText(sheet: Sheet, opts: ExportOptions): string {
+  const notes = ['The background is always transparent, so only your designs are printed.'];
+  const content = contentLengthMm(sheet.designs);
+  if (sheet.settings.lengthMode === 'fixed' && content > sheet.settings.fixedLengthMm) {
+    notes.push(`Designs go past the fixed length, so the file is ${formatCm(content)} cm long.`);
+  }
+  if (opts.format === 'pdf' && opts.color === 'cmyk') {
+    notes.push(
+      "CMYK uses a standard press profile (FOGRA39), not your printer's. RGB lets the print shop's software use its own printer profile, which usually gives better colour.",
+    );
+  }
+  notes.push(
+    opts.format === 'png'
+      ? 'PNG files are always RGB.'
+      : 'Many DTF shops prefer PNG; ask yours which they want.',
+  );
+  return notes.join(' ');
 }
 
 function radioGroup<T extends string | number>(
@@ -56,6 +95,110 @@ function radioGroup<T extends string | number>(
   return group;
 }
 
+interface OptionRow {
+  label: HTMLElement;
+  control: HTMLElement;
+  setVisible(visible: boolean): void;
+}
+
+function optionRow(label: string, ...control: Node[]): OptionRow {
+  const labelEl = el('span', { class: 'label', text: label });
+  const controlEl = el('div', {}, ...control);
+  return {
+    label: labelEl,
+    control: controlEl,
+    setVisible(visible) {
+      labelEl.hidden = !visible;
+      controlEl.hidden = !visible;
+    },
+  };
+}
+
+/** The option controls; `changed` runs after any of them changes `opts`. */
+function buildOptions(
+  opts: ExportOptions,
+  changed: () => void,
+): { rows: OptionRow[]; byFormat(): void } {
+  const set =
+    <K extends keyof ExportOptions>(key: K) =>
+    (v: ExportOptions[K]): void => {
+      opts[key] = v;
+      changed();
+    };
+  const format = optionRow(
+    'Format',
+    radioGroup(
+      'format',
+      'Format',
+      [
+        ['pdf', 'PDF'],
+        ['png', 'PNG'],
+      ],
+      opts.format,
+      set('format'),
+    ),
+  );
+  const color = optionRow(
+    'Colour',
+    radioGroup(
+      'color',
+      'Colour',
+      [
+        ['rgb', 'RGB'],
+        ['cmyk', 'CMYK'],
+      ],
+      opts.color,
+      set('color'),
+    ),
+  );
+  const quality = optionRow(
+    'Image quality',
+    radioGroup<ExportOptions['pdfMaxDpi']>(
+      'quality',
+      'Image quality',
+      [
+        ['original', 'Original'],
+        [600, 'Up to 600 DPI'],
+        [300, 'Up to 300 DPI'],
+      ],
+      opts.pdfMaxDpi,
+      set('pdfMaxDpi'),
+    ),
+    el('p', {
+      class: 'hint',
+      text: 'Lowering it makes big files smaller. Images already below the limit are not changed.',
+    }),
+  );
+  const dpi = optionRow(
+    'Resolution (DPI)',
+    radioGroup<ExportOptions['pngDpi']>(
+      'dpi',
+      'Resolution',
+      [
+        [150, '150'],
+        [300, '300'],
+        [360, '360'],
+        [600, '600'],
+      ],
+      opts.pngDpi,
+      set('pngDpi'),
+    ),
+    el('p', { class: 'hint', text: 'Pixels per inch. 300 is the usual print quality.' }),
+  );
+  const mirrorBox = el('input', { type: 'checkbox', id: 'export-mirror', checked: opts.mirror });
+  mirrorBox.addEventListener('change', () => set('mirror')(mirrorBox.checked));
+  const mirror = optionRow(
+    'Mirror',
+    el('label', { class: 'checkbox' }, mirrorBox, 'Flip the whole sheet left to right'),
+  );
+  const byFormat = (): void => {
+    color.setVisible(opts.format === 'pdf');
+    quality.setVisible(opts.format === 'pdf');
+    dpi.setVisible(opts.format === 'png');
+  };
+  return { rows: [format, color, quality, dpi, mirror], byFormat };
+}
+
 export function openExportDialog(
   store: Store,
   getPrefs: () => Prefs,
@@ -63,8 +206,7 @@ export function openExportDialog(
 ): void {
   const dialog = byId<HTMLDialogElement>('export-dialog');
   const { sheet, assets } = store.get();
-  const prefs = getPrefs();
-  const opts: ExportOptions = { ...prefs.exportOptions, fileName: defaultFileName(sheet) };
+  const opts: ExportOptions = { ...getPrefs().exportOptions, fileName: defaultFileName(sheet) };
   let running: RunningExport | null = null;
 
   const summary = el('p', { class: 'summary-line' });
@@ -87,111 +229,19 @@ export function openExportDialog(
   });
   const cancelButton = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
 
-  const colorRow = el('div', {});
-  const pngRow = el('div', {});
-  const pdfRow = el('div', {});
-
-  function refresh(): void {
-    const length = Math.max(sheetLengthMm(sheet), contentLengthMm(sheet.designs));
-    const issues = findIssues(sheet, assets);
-    const warned = [...issues.values()].filter((l) => l.some((i) => i.kind !== 'ok-dpi')).length;
-    let size = `${formatCm(sheet.settings.sheetWidthMm)} × ${formatCm(length)} cm (${(length / 1000).toFixed(2)} m), ${sheet.designs.length} design${sheet.designs.length === 1 ? '' : 's'}`;
-    if (opts.format === 'png') {
-      const px = pngSize(sheet, opts.pngDpi);
-      size += `, ${px.widthPx} × ${px.heightPx} px`;
-    }
-    summary.textContent = size + (warned ? `. ${warned} with warnings.` : '.');
-
+  const refresh = (): void => {
+    summary.textContent = summaryText(sheet, assets, opts);
     const blocker =
       exportBlocker(sheet) ?? (opts.format === 'png' ? pngBlocker(sheet, opts.pngDpi) : null);
     blockNotice.textContent = blocker ?? '';
     blockNotice.hidden = !blocker;
     exportButton.disabled = blocker !== null || running !== null;
-
-    const notes: string[] = [
-      'The background is always transparent, so only your designs are printed.',
-    ];
-    if (
-      sheet.settings.lengthMode === 'fixed' &&
-      contentLengthMm(sheet.designs) > sheet.settings.fixedLengthMm
-    ) {
-      notes.push(`Designs go past the fixed length, so the file is ${formatCm(length)} cm long.`);
-    }
-    if (opts.format === 'pdf' && opts.color === 'cmyk') {
-      notes.push(
-        "CMYK uses a standard press profile (FOGRA39), not your printer's. RGB lets the print shop's software use its own printer profile, which usually gives better colour.",
-      );
-    }
-    if (opts.format === 'png') notes.push('Many DTF shops ask for PNG. It is always RGB.');
-    infoNotice.textContent = notes.join(' ');
-    colorRow.hidden = opts.format !== 'pdf';
-    pdfRow.hidden = opts.format !== 'pdf';
-    pngRow.hidden = opts.format !== 'png';
+    infoNotice.textContent = notesText(sheet, opts);
     extension.textContent = `.${opts.format}`;
-  }
-
-  const remember = (): void => {
-    const { fileName: _ignored, ...rest } = opts;
-    savePrefs({ ...getPrefs(), exportOptions: rest });
+    options.byFormat();
   };
-
-  colorRow.append(
-    radioGroup(
-      'color',
-      'Colour',
-      [
-        ['rgb', 'RGB'],
-        ['cmyk', 'CMYK'],
-      ],
-      opts.color,
-      (v) => {
-        opts.color = v;
-        refresh();
-      },
-    ),
-  );
-  pngRow.append(
-    radioGroup<ExportOptions['pngDpi']>(
-      'dpi',
-      'Resolution',
-      [
-        [150, '150'],
-        [300, '300'],
-        [360, '360'],
-        [600, '600'],
-      ],
-      opts.pngDpi,
-      (v) => {
-        opts.pngDpi = v;
-        refresh();
-      },
-    ),
-    el('p', { class: 'hint', text: 'Pixels per inch. 300 is the usual print quality.' }),
-  );
-  pdfRow.append(
-    radioGroup<ExportOptions['pdfMaxDpi']>(
-      'quality',
-      'Image quality',
-      [
-        ['original', 'Original'],
-        [600, 'Up to 600 DPI'],
-        [300, 'Up to 300 DPI'],
-      ],
-      opts.pdfMaxDpi,
-      (v) => {
-        opts.pdfMaxDpi = v;
-        refresh();
-      },
-    ),
-    el('p', {
-      class: 'hint',
-      text: 'Lowering it makes big files smaller. Images already below the limit are not changed.',
-    }),
-  );
-  const mirror = el('input', { type: 'checkbox', id: 'export-mirror', checked: opts.mirror });
-  mirror.addEventListener('change', () => {
-    opts.mirror = mirror.checked;
-  });
+  const options = buildOptions(opts, refresh);
+  const fileRow = optionRow('File name', el('div', { class: 'row' }, fileName, extension));
 
   dialog.replaceChildren(
     el(
@@ -207,30 +257,7 @@ export function openExportDialog(
       el(
         'div',
         { class: 'option-grid' },
-        el('span', { class: 'label', text: 'Format' }),
-        radioGroup(
-          'format',
-          'Format',
-          [
-            ['pdf', 'PDF'],
-            ['png', 'PNG'],
-          ],
-          opts.format,
-          (v) => {
-            opts.format = v;
-            refresh();
-          },
-        ),
-        el('span', { class: 'label', text: 'Colour' }),
-        colorRow,
-        el('span', { class: 'label', text: 'Image quality' }),
-        pdfRow,
-        el('span', { class: 'label', text: 'Resolution (DPI)' }),
-        pngRow,
-        el('span', { class: 'label', text: 'Mirror' }),
-        el('label', { class: 'checkbox' }, mirror, 'Flip the whole sheet left to right'),
-        el('span', { class: 'label', text: 'File name' }),
-        el('div', { class: 'row' }, fileName, extension),
+        ...[...options.rows, fileRow].flatMap((r) => [r.label, r.control]),
       ),
       infoNotice,
       progress,
@@ -238,41 +265,36 @@ export function openExportDialog(
     ),
     el('div', { class: 'dialog-actions' }, cancelButton, exportButton),
   );
-  // Hide a label together with its row when the row does not apply to this format.
-  const syncLabels = (): void => {
-    for (const row of [colorRow, pdfRow, pngRow]) {
-      const label = row.previousElementSibling as HTMLElement | null;
-      if (label) label.hidden = row.hidden;
-    }
-  };
 
-  cancelButton.addEventListener('click', () => {
-    if (running) running.cancel();
-    else dialog.close();
-  });
-  dialog.addEventListener('cancel', (event) => {
-    if (running) {
-      event.preventDefault();
-      running.cancel();
-    }
-  });
+  // Listeners on the shared dialog element are removed when it closes, so they never pile up.
+  const listeners = new AbortController();
+  dialog.addEventListener('close', () => listeners.abort(), { once: true });
+  dialog.addEventListener(
+    'cancel',
+    (event) => {
+      if (running) {
+        event.preventDefault();
+        running.cancel();
+      }
+    },
+    { signal: listeners.signal },
+  );
+  cancelButton.addEventListener('click', () => (running ? running.cancel() : dialog.close()));
 
   exportButton.addEventListener('click', async () => {
     opts.fileName = safeFileName(fileName.value);
-    remember();
+    const { fileName: _name, ...remembered } = opts;
+    savePrefs({ ...getPrefs(), exportOptions: remembered });
     progress.hidden = false;
     progressText.hidden = false;
     progress.removeAttribute('value');
     progressText.textContent = 'Preparing…';
     const current = store.get();
+    const used = [...current.assets.values()].filter((a) =>
+      current.sheet.designs.some((d) => d.assetId === a.id),
+    );
     running = startExport(
-      {
-        sheet: current.sheet,
-        assets: [...current.assets.values()].filter((a) =>
-          current.sheet.designs.some((d) => d.assetId === a.id),
-        ),
-        options: { ...opts },
-      },
+      { sheet: current.sheet, assets: used, options: { ...opts } },
       (done, total, stage) => {
         progress.max = total;
         progress.value = done;
@@ -300,12 +322,7 @@ export function openExportDialog(
     }
   });
 
-  const observer = new MutationObserver(syncLabels);
-  for (const row of [colorRow, pdfRow, pngRow])
-    observer.observe(row, { attributes: true, attributeFilter: ['hidden'] });
-  dialog.addEventListener('close', () => observer.disconnect(), { once: true });
   refresh();
-  syncLabels();
   dialog.showModal();
   exportButton.focus();
 }

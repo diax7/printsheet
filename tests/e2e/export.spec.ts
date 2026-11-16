@@ -166,25 +166,27 @@ test.afterEach(() => {
   expect(errors).toEqual([]);
 });
 
-/** Three asymmetric "F" designs on a 15 cm sheet: plain, rotated 30°, rotated 30° and flipped. */
+/** Four asymmetric "F" designs on a 15 cm sheet: plain, rotated 30°, and rotated 30° with each flip. */
 async function buildCrossCheckSheet(page: Page): Promise<void> {
   await typeField(page, '#sheet-width', '15');
   await addImages(page, ['f-shape.png']);
-  await page.keyboard.press('Control+d');
-  await page.keyboard.press('Control+d');
-  const setups: Array<[number, boolean]> = [
-    [0, false],
-    [30, false],
-    [30, true],
+  for (let i = 0; i < 3; i++) await page.keyboard.press('Control+d');
+  // [angle, flip horizontally, flip vertically]
+  const setups: Array<[number, boolean, boolean]> = [
+    [0, false, false],
+    [30, false, false],
+    [30, true, false],
+    [30, false, true],
   ];
-  for (const [i, [angle, flip]] of setups.entries()) {
+  for (const [i, [angle, flipX, flipY]] of setups.entries()) {
     await page
       .locator('.design-item')
-      .nth(2 - i)
+      .nth(setups.length - 1 - i)
       .click();
     await typeField(page, '#insp-width', '4');
     await typeField(page, '#insp-angle', String(angle));
-    if (flip) await page.getByRole('button', { name: 'Flip horizontally' }).click();
+    if (flipX) await page.getByRole('button', { name: 'Flip horizontally' }).click();
+    if (flipY) await page.getByRole('button', { name: 'Flip vertically' }).click();
   }
   await page.keyboard.press('Escape');
   await page.click('#arrange');
@@ -373,4 +375,23 @@ test('a PNG too wide for the browser is refused with a way out', async ({ page }
   await expect(page.locator('#export-go')).toBeEnabled();
   const designsNow = await designs(page);
   expect(designsNow).toHaveLength(1);
+});
+
+test('the export draws overlapping designs in the stacking order shown', async ({ page }) => {
+  await addImages(page, ['opaque.png', 'bordered.png']);
+  await page.keyboard.press('Control+a');
+  await page.getByRole('button', { name: 'Align left' }).click();
+  await page.getByRole('button', { name: 'Align top' }).click();
+  const centrePixel = async (): Promise<number[]> => {
+    const png = decode(await downloadBytes(await exportFile(page, { format: 'png', dpi: 150 })));
+    // Both designs start at the top-left corner; 1 cm in is inside both.
+    const p = Math.round((10 * 150) / 25.4);
+    const i = (p * png.width + p) * 4;
+    return Array.from(png.data.slice(i, i + 3));
+  };
+  // "bordered" (orange) was added last, so it is on top.
+  expect(await centrePixel()).toEqual([250, 180, 0]);
+  await page.locator('.design-item', { hasText: 'bordered' }).click();
+  await page.getByRole('button', { name: 'Send backward' }).click();
+  expect(await centrePixel()).not.toEqual([250, 180, 0]);
 });

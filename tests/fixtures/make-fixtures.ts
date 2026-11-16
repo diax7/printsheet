@@ -60,6 +60,15 @@ function main(): void {
       ((x >> 9) + (y >> 9)) % 2 === 0 ? [200, 40, 120, 255] : [0, 0, 0, 0],
     ),
   );
+  // The smallest possible design, and a long hairline that is shrunk hard to fit the sheet.
+  writeFileSync(
+    join(OUT, 'pixel.png'),
+    png(1, 1, () => [20, 20, 20, 255]),
+  );
+  writeFileSync(
+    join(OUT, 'hairline.png'),
+    png(16000, 2, () => [0, 0, 0, 255]),
+  );
   writeFileSync(join(OUT, 'not-an-image.png'), new TextEncoder().encode('this is not a PNG'));
   console.log(`Fixtures written to ${OUT}`);
 }

@@ -16,7 +16,7 @@ import {
   setMany,
   type UseStore,
 } from 'idb-keyval';
-import { validateSheet } from '@/model/validate';
+import { validateSheetLenient } from '@/model/validate';
 import type { ImageAsset, Sheet } from '@/model/types';
 
 const DB = 'printsheet';
@@ -36,13 +36,14 @@ export interface Autosave {
   /** Save the layout soon; `assets` are written at once if they are new. */
   schedule(sheet: Sheet, assets: ReadonlyMap<string, ImageAsset>, keep: ReadonlySet<string>): void;
   /**
-   * The saved sheet and its images, or null when nothing is saved. Designs whose image is missing
-   * are left out and counted in `dropped`, so one lost image never loses the whole sheet.
+   * The saved sheet and its images, or null when nothing is saved. Designs that cannot be used
+   * are left out and counted in `dropped`, so one bad design never loses the whole sheet.
    */
   load(): Promise<{ sheet: Sheet; assets: Map<string, ImageAsset>; dropped: number } | null>;
   /** Stop saving (after a failed restore, so the broken data is not overwritten). */
   pause(paused: boolean): void;
-  clear(): Promise<void>;
+  /** True when every change so far is safely stored (nothing waiting, nothing failed). */
+  isSaved(): boolean;
 }
 
 export function createAutosave(
@@ -53,6 +54,7 @@ export function createAutosave(
   const store = (): UseStore => (db ??= createIdbStore(DB, 'keyval'));
   let timer: number | undefined;
   let chain: Promise<void> = Promise.resolve();
+  let saved = true;
   let paused = false;
   let mayDelete = false;
   // Only one tab cleans up images; the lock is held for the life of the tab.
@@ -98,13 +100,17 @@ export function createAutosave(
 
   return {
     schedule(sheet, assets, keep) {
+      saved = false;
       if (paused) return;
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         chain = chain
           .then(() => save(sheet, assets, keep))
           .then(
-            () => onStatus({ ok: true, message: 'Saved in this browser' }),
+            () => {
+              saved = true;
+              onStatus({ ok: true, message: 'Saved in this browser' });
+            },
             (error: unknown) => {
               const quota = error instanceof DOMException && error.name === 'QuotaExceededError';
               onStatus({
@@ -119,10 +125,10 @@ export function createAutosave(
     },
 
     async load() {
-      const saved = (await get(SHEET_KEY, store())) as
+      const stored = (await get(SHEET_KEY, store())) as
         | { version?: number; sheet?: unknown }
         | undefined;
-      if (!saved?.sheet) return null;
+      if (!stored?.sheet) return null;
       const assets = new Map<string, ImageAsset>();
       for (const key of await keys(store())) {
         const k = String(key);
@@ -130,12 +136,9 @@ export function createAutosave(
         const a = (await get(k, store())) as StoredAsset | undefined;
         if (a && a.blob instanceof Blob) assets.set(a.id, { ...a });
       }
-      // Leave out designs whose image is gone; validate the rest strictly.
-      const raw = saved.sheet as { designs?: unknown };
-      const all = Array.isArray(raw.designs) ? raw.designs : [];
-      const kept = all.filter((d) => assets.has((d as { assetId?: string } | null)?.assetId ?? ''));
-      const sheet = validateSheet({ ...raw, designs: kept }, new Set(assets.keys()));
-      return { sheet, assets, dropped: all.length - kept.length };
+      // One unusable design (malformed, or its image is gone) never loses the rest of the sheet.
+      const { sheet, dropped } = validateSheetLenient(stored.sheet, new Set(assets.keys()));
+      return { sheet, assets, dropped };
     },
 
     pause(value) {
@@ -143,11 +146,7 @@ export function createAutosave(
       if (value) window.clearTimeout(timer);
     },
 
-    async clear() {
-      window.clearTimeout(timer);
-      await chain;
-      for (const key of await keys(store())) await del(key, store());
-    },
+    isSaved: () => saved,
   };
 }
 

@@ -78,6 +78,13 @@ export const MIN_WIDTH_MM = 100;
 /** 160 cm: wider than any DTF roll, and inside Chromium canvas limits at 600 DPI. */
 export const MAX_WIDTH_MM = 1600;
 export const PLACEMENT_DPI = 300;
+/**
+ * Limits shared by the editor and by validation, so everything the editor can make also reopens.
+ * The smallest size covers a 1 px hairline shrunk to fit the narrowest sheet.
+ */
+export const MIN_SIZE_MM = 0.001;
+export const MAX_SIZE_MM = 100_000;
+export const MAX_DESIGNS = 5000;
 
 export const DEFAULT_SETTINGS: Settings = {
   sheetWidthMm: 580,

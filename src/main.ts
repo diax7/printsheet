@@ -6,12 +6,19 @@
 import '@/styles.css';
 import { autoArrange } from '@/model/arrange';
 import { contentLengthMm, footprint, initialSize, unionFootprint } from '@/model/geometry';
-import { addDesigns, duplicateDesigns, removeDesigns, updateDesigns } from '@/model/ops';
-import { DEFAULT_SETTINGS, type Design, type ImageAsset, type Sheet } from '@/model/types';
+import { addDesigns, roomForDesigns, updateDesigns } from '@/model/ops';
+import {
+  DEFAULT_SETTINGS,
+  MAX_DESIGNS,
+  type Design,
+  type ImageAsset,
+  type Sheet,
+} from '@/model/types';
 import { mountCanvas } from '@/editor/canvas';
 import { drawRulers } from '@/editor/rulers';
 import { mountPanel } from '@/editor/panel';
-import { mountInspector, newId } from '@/editor/inspector';
+import { mountInspector } from '@/editor/inspector';
+import { deleteUnlocked, duplicateSelected, newId } from '@/editor/actions';
 import { openExportDialog } from '@/editor/export-dialog';
 import { byId, confirmDialog, el, hydrateIcons, isTyping, toast } from '@/editor/dom';
 import { importFiles } from '@/image/import';
@@ -71,9 +78,13 @@ canvasView.onViewChange(() =>
 
 const saveStatus = byId('save-status');
 const busy = byId('busy');
+let saveFailing = false;
 const autosave = createAutosave(({ ok, message }) => {
   saveStatus.textContent = message;
   saveStatus.className = ok ? '' : 'error';
+  // A failing save must not go unnoticed: say it once, when it starts failing.
+  if (!ok && !saveFailing) toast(message, 'error');
+  saveFailing = !ok;
 });
 
 function renderAll(): void {
@@ -136,8 +147,20 @@ function placeNewDesigns(sheet: Sheet, assets: ImageAsset[]): { sheet: Sheet; id
   return { sheet: addDesigns(sheet, added), ids: added.map((d) => d.id) };
 }
 
+/** Previews for the images; images whose preview cannot be made are left out with a message. */
+async function withPreviews(assets: ImageAsset[]): Promise<ImageAsset[]> {
+  const results = await Promise.allSettled(assets.map((a) => loadPreview(a)));
+  for (const [i, a] of assets.entries()) {
+    if (results[i]?.status === 'rejected')
+      toast(`"${a.name}" could not be shown and was not added.`, 'error');
+  }
+  return assets.filter((_, i) => results[i]?.status === 'fulfilled');
+}
+
 async function addFiles(files: ReadonlyArray<{ blob: Blob; name: string }>): Promise<void> {
   if (files.length === 0) return;
+  // Wait for the saved sheet to be restored, so new images are not replaced by it.
+  await started;
   busy.hidden = false;
   busy.textContent = `Reading ${files.length} image${files.length === 1 ? '' : 's'}…`;
   try {
@@ -145,12 +168,20 @@ async function addFiles(files: ReadonlyArray<{ blob: Blob; name: string }>): Pro
       busy.textContent = `Reading images ${done} of ${total}…`;
     });
     for (const message of errors) toast(message, 'error');
-    if (assets.length === 0) return;
-    await Promise.all(assets.map((a) => loadPreview(a)));
-    store.addAssets(assets);
-    const { sheet, ids } = placeNewDesigns(store.get().sheet, assets);
+    const room = roomForDesigns(store.get().sheet);
+    const extra = assets.length - room;
+    if (extra > 0) {
+      toast(
+        `A sheet holds at most ${MAX_DESIGNS} designs; ${extra} image${extra === 1 ? ' was' : 's were'} not added.`,
+        'error',
+      );
+    }
+    const usable = await withPreviews(assets.slice(0, room));
+    if (usable.length === 0) return;
+    store.addAssets(usable);
+    const { sheet, ids } = placeNewDesigns(store.get().sheet, usable);
     store.commit(sheet, { selection: ids });
-    const opaque = assets.filter((a) => !a.hasTransparency).length;
+    const opaque = usable.filter((a) => !a.hasTransparency).length;
     if (opaque)
       toast(
         `${opaque} image${opaque === 1 ? ' has' : 's have'} no transparent background and will print as a solid rectangle.`,
@@ -285,8 +316,9 @@ byId('export').addEventListener('click', () => openExportDialog(store, getPrefs,
 /* ---------- Project files ---------- */
 
 async function openProject(file: Blob): Promise<void> {
+  await started;
   try {
-    const { sheet, assets } = await parseProject(file);
+    const { sheet, assets, dropped } = await parseProject(file);
     if (
       store.get().sheet.designs.length &&
       !(await confirmDialog(
@@ -301,6 +333,7 @@ async function openProject(file: Blob): Promise<void> {
     evictPreviews(new Set(assets.keys()));
     store.load(sheet, assets);
     toast('Project opened.');
+    if (dropped) toast(droppedMessage(dropped, 'opened'), 'error');
   } catch (error) {
     toast(error instanceof Error ? error.message : String(error), 'error');
   }
@@ -346,10 +379,8 @@ byId('new-sheet').addEventListener('click', async () => {
     return;
   autosave.pause(false);
   evictPreviews(new Set());
-  store.load(
-    emptySheet({ ...DEFAULT_SETTINGS, sheetWidthMm: store.get().sheet.settings.sheetWidthMm }),
-    new Map(),
-  );
+  // A new sheet keeps the width, length mode and cutting gap you were using.
+  store.load(emptySheet(store.get().sheet.settings), new Map());
 });
 
 /* ---------- Presets ---------- */
@@ -490,72 +521,60 @@ byId('about').addEventListener('click', () => {
 
 /* ---------- Keyboard ---------- */
 
+/** Move the selected, unlocked designs, stopping at the sheet edges like dragging does. */
+function nudge(key: string, shift: boolean): void {
+  const { sheet, selection } = store.get();
+  const step = shift ? 10 : 1;
+  let dx = key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0;
+  let dy = key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0;
+  const moving = sheet.designs.filter((d) => selection.includes(d.id) && !d.locked);
+  // A design already over an edge can still move back.
+  const box = unionFootprint(moving);
+  if (box) {
+    if (dx > 0) dx = Math.min(dx, Math.max(0, sheet.settings.sheetWidthMm - box.maxX));
+    if (dx < 0) dx = Math.max(dx, Math.min(0, -box.minX));
+    if (dy < 0) dy = Math.max(dy, Math.min(0, -box.minY));
+  }
+  const patches = new Map(moving.map((d) => [d.id, { xMm: d.xMm + dx, yMm: d.yMm + dy }]));
+  if (patches.size) store.commit(updateDesigns(sheet, patches), { mergeKey: 'nudge' });
+}
+
+/** Shortcuts with Ctrl (or Cmd), by key. */
+const CTRL_SHORTCUTS: Record<string, (shift: boolean) => void> = {
+  z: (shift) => (shift ? store.redo() : store.undo()),
+  y: () => store.redo(),
+  a: () => store.setSelection(store.get().sheet.designs.map((d) => d.id)),
+  d: () => duplicateSelected(store, store.get().selection),
+  '=': () => canvasView.setZoom(canvasView.zoom() * 1.25),
+  '+': () => canvasView.setZoom(canvasView.zoom() * 1.25),
+  '-': () => canvasView.setZoom(canvasView.zoom() / 1.25),
+  '0': () => canvasView.fitWidth(),
+};
+
 document.addEventListener('keydown', (event) => {
   const mod = event.ctrlKey || event.metaKey;
   const key = event.key.toLowerCase();
+  const dialogOpen = document.querySelector('dialog[open]') !== null;
+  const shortcut = mod ? CTRL_SHORTCUTS[key] : undefined;
   if (mod && key === 's') {
     event.preventDefault();
     void saveProject();
+  } else if (isTyping()) {
+    // Escape leaves the field, so the shortcuts work again.
+    if (key === 'escape' && !dialogOpen) (document.activeElement as HTMLElement | null)?.blur();
+  } else if (dialogOpen) {
     return;
-  }
-  if (isTyping() && key === 'escape' && !document.querySelector('dialog[open]')) {
-    // Escape leaves the field, so the keyboard shortcuts work again.
-    (document.activeElement as HTMLElement | null)?.blur();
-    return;
-  }
-  if (isTyping() || document.querySelector('dialog[open]')) return;
-  const { sheet, selection } = store.get();
-  if (mod && key === 'z') {
+  } else if (shortcut) {
     event.preventDefault();
-    if (event.shiftKey) store.redo();
-    else store.undo();
-  } else if (mod && key === 'y') {
+    shortcut(event.shiftKey);
+  } else if (key === 'delete' || key === 'backspace') {
     event.preventDefault();
-    store.redo();
-  } else if (mod && key === 'a') {
-    event.preventDefault();
-    store.setSelection(sheet.designs.map((d) => d.id));
-  } else if (mod && key === 'd') {
-    event.preventDefault();
-    if (selection.length) {
-      const result = duplicateDesigns(sheet, selection, newId);
-      store.commit(result.sheet, { selection: result.newIds });
-    }
-  } else if (mod && (key === '=' || key === '+')) {
-    event.preventDefault();
-    canvasView.setZoom(canvasView.zoom() * 1.25);
-  } else if (mod && key === '-') {
-    event.preventDefault();
-    canvasView.setZoom(canvasView.zoom() / 1.25);
-  } else if (mod && key === '0') {
-    event.preventDefault();
-    canvasView.fitWidth();
-  } else if ((key === 'delete' || key === 'backspace') && selection.length) {
-    event.preventDefault();
-    // "Lock position" also protects against deleting by accident.
-    const removable = sheet.designs
-      .filter((d) => selection.includes(d.id) && !d.locked)
-      .map((d) => d.id);
-    if (removable.length < selection.length)
-      toast('Locked designs were kept. Unlock them to delete.');
-    if (removable.length) store.commit(removeDesigns(sheet, removable), { selection: [] });
+    deleteUnlocked(store, store.get().selection);
   } else if (key === 'escape') {
     store.setSelection([]);
-  } else if (key.startsWith('arrow') && selection.length) {
+  } else if (key.startsWith('arrow') && store.get().selection.length) {
     event.preventDefault();
-    const step = event.shiftKey ? 10 : 1;
-    let dx = key === 'arrowleft' ? -step : key === 'arrowright' ? step : 0;
-    let dy = key === 'arrowup' ? -step : key === 'arrowdown' ? step : 0;
-    const moving = sheet.designs.filter((d) => selection.includes(d.id) && !d.locked);
-    // Stop at the sheet edges, like dragging (a design already over an edge can move back).
-    const box = unionFootprint(moving);
-    if (box) {
-      if (dx > 0) dx = Math.min(dx, Math.max(0, sheet.settings.sheetWidthMm - box.maxX));
-      if (dx < 0) dx = Math.max(dx, Math.min(0, -box.minX));
-      if (dy < 0) dy = Math.max(dy, Math.min(0, -box.minY));
-    }
-    const patches = new Map(moving.map((d) => [d.id, { xMm: d.xMm + dx, yMm: d.yMm + dy }]));
-    if (patches.size) store.commit(updateDesigns(sheet, patches), { mergeKey: 'nudge' });
+    nudge(key, event.shiftKey);
   }
 });
 
@@ -583,6 +602,15 @@ Object.assign(window, {
   },
 });
 
+function droppedMessage(count: number, verb: string): string {
+  return `${count} design${count === 1 ? '' : 's'} could not be ${verb} (damaged, or the image is missing). The rest of the sheet is here.`;
+}
+
+// Warn before leaving while a change has not been saved in the browser yet.
+window.addEventListener('beforeunload', (event) => {
+  if (store.get().sheet.designs.length && !autosave.isSaved()) event.preventDefault();
+});
+
 async function start(): Promise<void> {
   try {
     const saved = await autosave.load();
@@ -595,17 +623,12 @@ async function start(): Promise<void> {
     } else if (saved) {
       store.load(emptySheet(saved.sheet.settings), new Map());
     }
-    if (saved?.dropped) {
-      toast(
-        `${saved.dropped} design${saved.dropped === 1 ? '' : 's'} could not be restored because ${saved.dropped === 1 ? 'its image is' : 'their images are'} missing.`,
-        'error',
-      );
-    }
+    if (saved?.dropped) toast(droppedMessage(saved.dropped, 'restored'), 'error');
   } catch (error) {
     // Leave the saved data alone so nothing more is lost; saving resumes on New or Open.
     autosave.pause(true);
     saveStatus.textContent =
-      'Autosave paused: the last sheet could not be restored. Start a new sheet or open a project to save again.';
+      'Autosave is paused, so the last saved sheet stays untouched. Use Open to work on a project file.';
     saveStatus.className = 'error';
     toast(
       `Your last sheet could not be restored: ${error instanceof Error ? error.message : String(error)}`,
@@ -618,4 +641,4 @@ async function start(): Promise<void> {
   document.body.dataset['ready'] = 'true';
 }
 
-void start();
+const started = start();

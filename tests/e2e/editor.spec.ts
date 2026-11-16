@@ -235,6 +235,20 @@ test('a locked design does not move when dragged as part of a selection', async 
   expect(await designs(page)).toEqual(before);
 });
 
+test('a locked design cannot be resized, flipped or deleted until unlocked', async ({ page }) => {
+  await addImages(page, ['f-shape.png']);
+  await page.getByRole('button', { name: 'Lock position' }).click();
+  await expect(page.locator('#insp-width')).toBeDisabled();
+  await expect(page.locator('#insp-angle')).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Flip horizontally' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Delete' })).toBeDisabled();
+  await page.locator('#scroller').focus();
+  await page.keyboard.press('Delete');
+  expect(await designs(page)).toHaveLength(1);
+  await page.getByRole('button', { name: 'Unlock' }).click();
+  await expect(page.locator('#insp-width')).toBeEnabled();
+});
+
 test('adds copies that keep the cutting gap and lengthen the film', async ({ page }) => {
   await addImages(page, ['f-shape.png']);
   await page.fill('#insp-copies', '29');
@@ -346,23 +360,25 @@ test('corners on screen match the model for plain, rotated and flipped designs',
   page,
 }) => {
   await addImages(page, ['f-shape.png']);
-  await page.keyboard.press('Control+d');
-  await page.keyboard.press('Control+d');
-  await page.keyboard.press('Control+d');
+  for (let i = 0; i < 5; i++) await page.keyboard.press('Control+d');
   const ids = (await designs(page)).map((d) => d.id);
-  const setups: Array<[number, boolean]> = [
-    [0, false],
-    [30, false],
-    [0, true],
-    [30, true],
+  // [angle, flip horizontally, flip vertically]
+  const setups: Array<[number, boolean, boolean]> = [
+    [0, false, false],
+    [30, false, false],
+    [0, true, false],
+    [30, true, false],
+    [30, false, true],
+    [30, true, true],
   ];
-  for (const [i, [angle, flip]] of setups.entries()) {
+  for (const [i, [angle, flipX, flipY]] of setups.entries()) {
     await page
       .locator('.design-item')
-      .nth(3 - i)
+      .nth(setups.length - 1 - i)
       .click();
     await typeField(page, '#insp-angle', String(angle));
-    if (flip) await page.getByRole('button', { name: 'Flip horizontally' }).click();
+    if (flipX) await page.getByRole('button', { name: 'Flip horizontally' }).click();
+    if (flipY) await page.getByRole('button', { name: 'Flip vertically' }).click();
   }
   for (const id of ids) {
     const d = (await designs(page)).find((x) => x.id === id);
@@ -378,7 +394,15 @@ test('corners on screen match the model for plain, rotated and flipped designs',
     );
     const [tl, tr, br, bl] = corners(d);
     // The image's own top-left pixel lands on the rectangle's top-right corner when flipped.
-    const expected = d.flipX ? [tr, tl, bl, br] : [tl, tr, br, bl];
+    // Where the image's own top-left, top-right, bottom-right and bottom-left pixels land.
+    const expected =
+      d.flipX && d.flipY
+        ? [br, bl, tl, tr]
+        : d.flipX
+          ? [tr, tl, bl, br]
+          : d.flipY
+            ? [bl, br, tr, tl]
+            : [tl, tr, br, bl];
     onScreen.forEach((p, k) => {
       expect(p.x).toBeCloseTo(expected[k]?.x ?? NaN, 3);
       expect(p.y).toBeCloseTo(expected[k]?.y ?? NaN, 3);

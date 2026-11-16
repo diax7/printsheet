@@ -29,7 +29,8 @@ no pricing.
 
 ### Sheet
 
-1. Sheet width is any value from 10 to 300 cm. **Width presets**: built-in "DTF 58 cm" (default)
+1. Sheet width is any value from 10 to 160 cm (160 cm is wider than any DTF roll and keeps a
+   600 DPI PNG within what a browser can draw; amended from 300 cm after review). **Width presets**: built-in "DTF 58 cm" (default)
    and "DTF 60 cm"; the user can save, rename and delete their own presets, remembered in the
    browser.
 2. Sheet length is **Auto** (grows with the content; default) or **Fixed** (a typed length in cm,
@@ -78,7 +79,12 @@ no pricing.
     never silent.
 14. Save project / Open project as one `.printsheet` file, to move a sheet between computers or
     reuse it for a reorder. New sheet (with confirmation).
-15. Remembered preferences: presets, cutting gap, background, grid, last export settings.
+15. Remembered preferences: presets, background, grid, last export settings. A new sheet keeps the
+    current width, length mode and cutting gap.
+16a. Limits shared by the editor and by saving, so everything made also reopens: at most 5000
+    designs per sheet, sizes from 0.001 mm to 100 m. Opening a damaged project or saved sheet keeps
+    every usable design and says how many could not be restored. A locked design cannot be
+    resized, flipped, rotated, moved or deleted until it is unlocked.
 
 ### Export
 
