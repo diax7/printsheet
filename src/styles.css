@@ -648,6 +648,10 @@ input[aria-invalid='true'] {
   color: #6b4100;
 }
 
+.issues + .btn {
+  margin-top: 8px;
+}
+
 .issues li.danger {
   background: var(--danger-soft);
   color: #7d1f19;

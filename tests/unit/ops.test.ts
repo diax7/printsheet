@@ -2,7 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   addDesign,
   duplicateDesigns,
+  moveOntoSheet,
   removeDesigns,
+  resizeKeepingCorner,
   reorder,
   rotateBy,
   updateDesign,
@@ -99,6 +101,56 @@ describe('ops', () => {
   it('does not move or rotate a locked design', () => {
     const s = rotateBy(sheet([design('d1', { locked: true })]), ['d1'], 90);
     expect(s.designs[0]?.angleDeg).toBe(0);
+  });
+});
+
+describe('resizeKeepingCorner', () => {
+  it('keeps the top-left of the footprint in place', () => {
+    const s = resizeKeepingCorner(sheet([design('d1', { xMm: 100, yMm: 100 })]), 'd1', 200, 50);
+    const box = footprint(s.designs[0] as Design);
+    expect(box.minX).toBeCloseTo(50, 6);
+    expect(box.minY).toBeCloseTo(50, 6);
+    expect(s.designs[0]?.widthMm).toBe(200);
+  });
+
+  it('slides left to stay on the sheet when it would cross the right edge', () => {
+    const s = resizeKeepingCorner(sheet([design('d1', { xMm: 500, yMm: 100 })]), 'd1', 200, 100);
+    const box = footprint(s.designs[0] as Design);
+    expect(box.maxX).toBeCloseTo(580, 6);
+  });
+
+  it('stops at the left edge when wider than the sheet', () => {
+    const s = resizeKeepingCorner(sheet([design('d1')]), 'd1', 700, 100);
+    expect(footprint(s.designs[0] as Design).minX).toBeCloseTo(0, 6);
+  });
+});
+
+describe('moveOntoSheet', () => {
+  it('moves a design back inside the edges', () => {
+    const s = moveOntoSheet(sheet([design('d1', { xMm: 600, yMm: -20 })]), ['d1']);
+    const box = footprint(s.designs[0] as Design);
+    expect(box.maxX).toBeCloseTo(580, 6);
+    expect(box.minY).toBeCloseTo(0, 6);
+  });
+
+  it('shrinks a design wider than the sheet to the sheet width, keeping proportions', () => {
+    const s = moveOntoSheet(sheet([design('d1', { widthMm: 700, heightMm: 350 })]), ['d1']);
+    const d = s.designs[0] as Design;
+    expect(d.widthMm).toBeCloseTo(580, 6);
+    expect(d.heightMm).toBeCloseTo(290, 6);
+    expect(footprint(d).minX).toBeCloseTo(0, 6);
+  });
+
+  it('shrinks a rotated design by its footprint', () => {
+    const s = moveOntoSheet(sheet([design('d1', { widthMm: 700, heightMm: 100, angleDeg: 30 })]), ['d1']);
+    const box = footprint(s.designs[0] as Design);
+    expect(box.maxX - box.minX).toBeCloseTo(580, 6);
+    expect(box.minX).toBeCloseTo(0, 6);
+  });
+
+  it('leaves designs already on the sheet alone', () => {
+    const s0 = sheet([design('d1', { xMm: 300, yMm: 300 })]);
+    expect(moveOntoSheet(s0, ['d1']).designs[0]).toEqual(s0.designs[0]);
   });
 });
 

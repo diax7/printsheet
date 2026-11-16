@@ -2,7 +2,7 @@
  * Pure sheet operations. Each takes a sheet and returns a new one; the input is never changed,
  * which is what makes undo/redo a simple stack of snapshots.
  */
-import { unionFootprint } from '@/model/geometry';
+import { footprint, unionFootprint } from '@/model/geometry';
 import type { Design, Sheet } from '@/model/types';
 
 export type ReorderTarget = 'forward' | 'back' | 'front' | 'bottom';
@@ -99,5 +99,59 @@ export function rotateBy(sheet: Sheet, ids: readonly string[], deltaDeg: number)
     designs: sheet.designs.map((d) =>
       wanted.has(d.id) && !d.locked ? { ...d, angleDeg: normalizeAngle(d.angleDeg + deltaDeg) } : d,
     ),
+  };
+}
+
+/** Shift a design so its footprint's left edge stays inside the sheet where it can. */
+function keepInsideWidth(d: Design, sheetWidthMm: number): Design {
+  const box = footprint(d);
+  let dx = 0;
+  if (box.maxX > sheetWidthMm) dx = sheetWidthMm - box.maxX;
+  if (box.minX + dx < 0) dx = -box.minX;
+  return dx === 0 ? d : { ...d, xMm: d.xMm + dx };
+}
+
+/**
+ * Set a design's size the way people expect from typing it: the top-left corner of its footprint
+ * stays put (instead of growing around the centre and off the sheet), then it slides left if it
+ * would cross the right edge.
+ */
+export function resizeKeepingCorner(sheet: Sheet, id: string, widthMm: number, heightMm: number): Sheet {
+  return {
+    ...sheet,
+    designs: sheet.designs.map((d) => {
+      if (d.id !== id) return d;
+      const before = footprint(d);
+      const resized = { ...d, widthMm, heightMm };
+      const after = footprint(resized);
+      const anchored = { ...resized, xMm: resized.xMm + before.minX - after.minX, yMm: resized.yMm + before.minY - after.minY };
+      return keepInsideWidth(anchored, sheet.settings.sheetWidthMm);
+    }),
+  };
+}
+
+/**
+ * Bring designs that cross an edge back onto the sheet: shrink (keeping proportions) any whose
+ * footprint is wider than the sheet, then move them inside the side and top edges.
+ */
+export function moveOntoSheet(sheet: Sheet, ids: readonly string[]): Sheet {
+  const wanted = new Set(ids);
+  const width = sheet.settings.sheetWidthMm;
+  return {
+    ...sheet,
+    designs: sheet.designs.map((d) => {
+      if (!wanted.has(d.id)) return d;
+      let next = d;
+      const box = footprint(next);
+      const span = box.maxX - box.minX;
+      if (span > width) {
+        const scale = width / span;
+        next = { ...next, widthMm: next.widthMm * scale, heightMm: next.heightMm * scale };
+      }
+      next = keepInsideWidth(next, width);
+      const top = footprint(next).minY;
+      if (top < 0) next = { ...next, yMm: next.yMm - top };
+      return next;
+    }),
   };
 }

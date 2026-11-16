@@ -65,6 +65,38 @@ test('types an exact size, keeping proportions, and undoes it', async ({ page })
   expect(d?.widthMm).toBeCloseTo(200, 6);
 });
 
+test('typing a bigger size grows from the top-left corner and stays on the sheet', async ({ page }) => {
+  await addImages(page, ['bordered.png']);
+  await typeField(page, '#insp-width', '20');
+  const [d] = await designs(page);
+  if (!d) throw new Error('no design');
+  expect(footprint(d).minX).toBeCloseTo(0, 6);
+  expect(footprint(d).minY).toBeCloseTo(0, 6);
+  await expect(page.locator('.issues')).toHaveCount(1);
+  await expect(page.locator('.issues')).not.toContainText('past the edge');
+});
+
+test('a design over the edge can be moved back onto the sheet in one click', async ({ page }) => {
+  await addImages(page, ['f-shape.png']);
+  await typeField(page, '#insp-width', '70');
+  await expect(page.locator('.issues')).toContainText('past the edge');
+  await page.getByRole('button', { name: 'Move onto the sheet' }).click();
+  const [d] = await designs(page);
+  if (!d) throw new Error('no design');
+  expect(footprint(d).maxX).toBeLessThanOrEqual(580 + 0.01);
+  expect(footprint(d).minX).toBeGreaterThanOrEqual(-0.01);
+  await expect(page.locator('.issues')).not.toContainText('past the edge');
+});
+
+test('Escape leaves a text field so shortcuts work again', async ({ page }) => {
+  await addImages(page, ['f-shape.png', 'bordered.png']);
+  await selectInList(page, 'f-shape');
+  await page.click('#insp-width');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+a');
+  expect((await state(page)).selection).toHaveLength(2);
+});
+
 test('rotates, flips, duplicates and deletes from the inspector and keyboard', async ({ page }) => {
   await addImages(page, ['f-shape.png']);
   await page.getByRole('button', { name: 'Rotate 90° right' }).click();
@@ -180,8 +212,7 @@ test('auto-arrange shortens a badly laid out sheet', async ({ page }) => {
   const before = await page.locator('#film-meters').textContent();
   await page.keyboard.press('Escape');
   await page.click('#arrange');
-  const after = await page.locator('#film-meters').textContent();
-  expect(Number(after)).toBeLessThan(Number(before));
+  await expect.poll(async () => Number(await page.locator('#film-meters').textContent())).toBeLessThan(Number(before));
 });
 
 test('aligns several designs to the same left edge', async ({ page }) => {

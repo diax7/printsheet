@@ -211,19 +211,26 @@ const customColor = byId<HTMLInputElement>('bg-custom');
 customColor.value = prefs.customColor;
 customColor.addEventListener('input', () => setPrefs({ ...prefs, background: 'custom', customColor: customColor.value }));
 byId('grid-toggle').addEventListener('click', () => setPrefs({ ...prefs, grid: !prefs.grid }));
+let arranging = false;
 byId('arrange').addEventListener('click', async () => {
-  // Packing hundreds of designs can take a moment; show it before the main thread is busy.
+  if (arranging) return;
+  arranging = true;
+  // Packing hundreds of designs can take a moment: paint "Arranging…" first, hide it after.
   busy.hidden = false;
   busy.textContent = 'Arranging…';
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-  busy.hidden = true;
-  const { sheet, selection } = store.get();
-  const ids = selection.length > 1 ? selection : 'all';
-  const before = contentLengthMm(sheet.designs);
-  const next = autoArrange(sheet, ids, { allowRotate: prefs.allowRotate });
-  store.commit(next);
-  const after = contentLengthMm(next.designs);
-  toast(after < before ? `Arranged. The sheet is now ${(after / 1000).toFixed(2)} m, ${((before - after) / 10).toFixed(0)} cm shorter.` : `Arranged. The sheet is ${(after / 1000).toFixed(2)} m.`);
+  try {
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const { sheet, selection } = store.get();
+    const ids = selection.length > 1 ? selection : 'all';
+    const before = contentLengthMm(sheet.designs);
+    const next = autoArrange(sheet, ids, { allowRotate: prefs.allowRotate });
+    store.commit(next);
+    const after = contentLengthMm(next.designs);
+    toast(after < before ? `Arranged. The sheet is now ${(after / 1000).toFixed(2)} m, ${((before - after) / 10).toFixed(0)} cm shorter.` : `Arranged. The sheet is ${(after / 1000).toFixed(2)} m.`);
+  } finally {
+    busy.hidden = true;
+    arranging = false;
+  }
 });
 byId('export').addEventListener('click', () => openExportDialog(store, getPrefs, setPrefs));
 
@@ -329,6 +336,11 @@ document.addEventListener('keydown', (event) => {
   if (mod && key === 's') {
     event.preventDefault();
     void saveProject();
+    return;
+  }
+  if (isTyping() && key === 'escape' && !document.querySelector('dialog[open]')) {
+    // Escape leaves the field, so the keyboard shortcuts work again.
+    (document.activeElement as HTMLElement | null)?.blur();
     return;
   }
   if (isTyping() || document.querySelector('dialog[open]')) return;

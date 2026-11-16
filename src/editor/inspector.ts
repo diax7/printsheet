@@ -7,7 +7,7 @@ import { align, distribute, type AlignEdge } from '@/model/align';
 import { autoArrange, placeCopies, MAX_COPIES } from '@/model/arrange';
 import { findIssues } from '@/model/checks';
 import { dpiLevel, effectiveDpi, unionFootprint } from '@/model/geometry';
-import { duplicateDesigns, normalizeAngle, removeDesigns, reorder, rotateBy, updateDesign, updateDesigns } from '@/model/ops';
+import { duplicateDesigns, moveOntoSheet, normalizeAngle, removeDesigns, reorder, resizeKeepingCorner, rotateBy, updateDesign, updateDesigns } from '@/model/ops';
 import { formatCm } from '@/model/units';
 import type { Design } from '@/model/types';
 import { readyPreview } from '@/image/previews';
@@ -71,11 +71,11 @@ export function mountInspector(store: Store, getAllowRotate: () => boolean, setA
       if (!current) return;
       const mm = cm * 10;
       const ratio = current.heightMm / current.widthMm;
-      const patch =
+      const [w2, h2] =
         which === 'w'
-          ? { widthMm: mm, heightMm: keep.checked ? mm * ratio : current.heightMm }
-          : { heightMm: mm, widthMm: keep.checked ? mm / ratio : current.widthMm };
-      commit(updateDesign(store.get().sheet, d.id, patch));
+          ? [mm, keep.checked ? mm * ratio : current.heightMm]
+          : [keep.checked ? mm / ratio : current.widthMm, mm];
+      commit(resizeKeepingCorner(store.get().sheet, d.id, w2, h2));
     };
     w.addEventListener('change', () => apply('w'));
     h.addEventListener('change', () => apply('h'));
@@ -122,6 +122,9 @@ export function mountInspector(store: Store, getAllowRotate: () => boolean, setA
           asset ? el('p', { class: `hint dpi-text-${level}`, text: `${Math.round(dpi)} DPI at this size, from a ${asset.widthPx} × ${asset.heightPx} px image` }) : null,
           issues.length
             ? el('ul', { class: 'issues' }, ...[...new Set(issues.map((i) => i.kind))].map((k) => el('li', { class: isSerious(k) ? 'danger' : '', text: ISSUE_TEXT[k] })))
+            : null,
+          issues.some((i) => i.kind === 'outside')
+            ? textButton('arrange', 'Move onto the sheet', () => commit(moveOntoSheet(store.get().sheet, [d.id])), 'btn btn-primary-soft')
             : null,
         ),
         el('section', { class: 'inspector-section' },
