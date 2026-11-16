@@ -1,155 +1,157 @@
-# DTF Sheet Designer: design
+# PrintSheet (DTF sheet designer): design
 
-Date: 2026-11-16. Owner: Dhia. Status: for approval.
+Date: 2026-11-16. Status: approved v1, amended v2 the same day (owner's follow-up: reliable over
+fast, more flexibility and customization, export settings, workspace background, public repo and
+hosted link).
 
 ## Intent
 
-Dhia orders DTF prints from a local print shop. The shop prints on film up to 60 cm wide, as long
-as needed, and charges by the meter. Dhia wants to hand the shop a file that is ready to print:
-every design already placed, sized and checked, his logo included, so the shop just loads it and
-prints. That saves work on both sides and lets Dhia control placement and know the film length,
-and therefore the cost, before he orders.
+The owner orders DTF prints from a local print shop. The shop prints on film up to 60 cm wide
+(about 58 cm printable), as long as needed, and charges by the meter. The owner wants to hand the
+shop a file that is ready to print: every design placed, sized and checked, the owner's logo
+included, so the shop just loads it and prints.
 
-Today Dhia lays out sheets in Canva, which shows no real print sizes and knows nothing about the
-film width or the meters used.
+The tool is a simplified Canva for this one job, and easier than Canva for it: real print sizes in
+cm on everything, the film length in meters always visible, warnings that protect the print, and
+an export that keeps full image quality. It should be fast, help organize many designs, and be
+flexible for future jobs (other film widths, reusable settings and sheets).
 
-Success: Dhia designs a sheet, reads off "1.37 m", exports, sends the file
-to the shop, and the print comes out at exactly the sizes shown on screen and as sharp as the
-source images allow.
+Success: the owner designs a sheet, reads off "1.37 m", exports, sends the file to the shop, and
+the print comes out at exactly the sizes shown on screen and as sharp as the source images allow.
 
 ## Users
 
-Dhia (and his team), preparing files for the shop. Not customers. No accounts or ordering.
+The owner and his team, preparing files for a print shop. Also anyone on the internet, since the
+tool is published as a free public web page and repository. No accounts, no server, no ordering,
+no pricing.
 
 ## Goals
 
-1. A sheet of fixed width (setting, default 58 cm, the shop's printable width on its 60 cm film)
-   whose length grows with the content, with a cm ruler.
-2. Add images by upload (file picker and drag-and-drop), several at once. PNG with transparency
-   is the expected input; JPG and WebP are accepted with a warning. Dhia's logo is just another
-   image.
-3. **Empty borders trimmed on import** (Dhia): fully transparent rows and columns around the
-   design are cut off, so every measurement is the real ink size. Trimming happens once at
-   import and the trimmed image is what is stored, measured and exported.
-4. Move, resize (aspect ratio locked by default), rotate, duplicate, delete, and change the
-   stacking order of designs, like Canva.
-5. **Measurements everywhere** (Dhia):
-   - The selected design shows its print size on the canvas, e.g. `30.0 × 50.0 cm`, updating
-     live while resizing.
-   - The selected design's width and height can be typed in cm (one decimal).
-   - A side list shows **all** designs, each with its size in cm, its print sharpness, and any
-     warning. Clicking a row selects the design.
-   - The total film length is always visible in meters (e.g. `1.37 m`).
-6. Export one file at print size:
-   - **PDF** (main), page exactly sheet width × sheet length.
-   - **Transparent PNG** at 300 DPI, with the DPI written into the file so it opens at the
-     right size.
-   - Colour option: **RGB** (default) or **CMYK** (PDF only).
-   - **Mirror** option on export, off by default (the shop mirrors in its own software; Dhia
-     wants the option anyway).
-   - No blank space added at the start or end; the shop adds any it needs.
-7. Warnings that protect the print and the order:
-   - Sharpness: effective DPI of each design at its placed size. 300 or more good (green), 150
-     to 299 acceptable (amber), under 150 too low (red).
-   - No transparency: the image has no transparent pixels (a JPG, or a PNG with a solid
-     background), which DTF prints as a solid rectangle.
-   - Outside the sheet: the tool prevents dragging past the side edges; a warning covers
-     rotation or typed sizes that would cross them.
-   - **Too close to cut** (Dhia): two designs closer than the cutting gap (setting, default
-     5 mm), including overlapping. Measured between the designs' trimmed, rotated boxes.
-8. Runs fully in the browser on Dhia's PC. Images never leave the machine. No server.
+### Sheet
 
-## Settings (saved in the browser)
+1. Sheet width is any value from 10 to 300 cm. **Width presets**: built-in "DTF 58 cm" (default)
+   and "DTF 60 cm"; the user can save, rename and delete their own presets, remembered in the
+   browser.
+2. Sheet length is **Auto** (grows with the content; default) or **Fixed** (a typed length in cm,
+   for buying an exact amount of film; designs past it are flagged).
+3. cm rulers on top and side, optional 1 cm / 5 cm grid, zoom (buttons, Ctrl + wheel, Fit width,
+   100%), scroll and pan for long sheets.
+4. **Workspace background**, for viewing only: transparent checkerboard (default), white, black, or
+   any custom colour, remembered. The export is always transparent, because a filled background
+   would print as a solid block of ink on film; the export dialog says so.
 
-- Sheet width in cm (default 58, the shop's printable width).
-- Cutting gap in mm (default 5).
+### Designs
 
-The shop's own software, pricing and print setup are out of scope: the tool's job ends at a
-correct, ready-to-print file.
+5. Add images by file picker, drag-and-drop onto the sheet, and paste (Ctrl+V), several at once.
+   PNG with transparency is expected; JPG and WebP are accepted with a warning.
+6. Fully transparent borders are trimmed on import, so every measurement is the real ink size.
+   A fully transparent image is refused with a clear message.
+7. Per design: move; resize with handles (aspect locked by default); type width and height in cm
+   (one decimal); rotate (90° buttons, free handle, typed angle); flip horizontally or vertically;
+   duplicate; "Add copies" (N copies placed in rows with the cutting gap); delete; lock position;
+   rename; bring forward / send back.
+8. Multi-select (drag a box, Shift+click, Ctrl+A): move, delete, duplicate together; align
+   (left, centre, right, top, middle, bottom) and distribute evenly.
+9. **Auto-arrange**: pack all designs (or the selection) top to bottom within the sheet width with
+   the cutting gap, optionally allowing 90° rotation, to save film. Undoable.
 
-## Non-goals (first version)
+### Measurements and checks
 
-- Automatic arranging (nesting) to save film.
-- Text tool, shapes, background removal, image editing.
+10. The selected design shows its print size on the canvas (`30.0 × 50.0 cm`), live while
+    resizing. A side list shows **all** designs with thumbnail, name, size in cm, sharpness and
+    warnings; clicking a row selects the design. The total film length in meters (`1.37 m`) is
+    always visible, with the number of designs.
+11. Warnings:
+    - Sharpness: effective DPI at the placed size. 300 or more good (green), 150 to 299
+      acceptable (amber), under 150 too low (red).
+    - No transparency: the image has no transparent pixels.
+    - Outside the sheet: a footprint crossing the side edges or the top (dragging past them is
+      prevented; typed sizes or rotation can still cause it).
+    - Too close to cut: two designs closer than the cutting gap (setting, default 5 mm),
+      including overlapping, measured between their rotated rectangles.
+    - Past the fixed length (Fixed mode only).
+
+### Saving and reuse
+
+12. Undo / redo (Ctrl+Z, Ctrl+Shift+Z, Ctrl+Y) for every change to the sheet.
+13. The current sheet autosaves in the browser (layout and images). A failure to save is shown,
+    never silent.
+14. Save project / Open project as one `.printsheet` file, to move a sheet between computers or
+    reuse it for a reorder. New sheet (with confirmation).
+15. Remembered preferences: presets, cutting gap, background, grid, last export settings.
+
+### Export
+
+16. Export dialog with:
+    - Format: **PDF** or **PNG**.
+    - Colour (PDF): **RGB** (default) or **CMYK**. CMYK uses a standard press profile
+      (FOGRA39) and the dialog says it is a generic conversion; RGB lets the shop's software
+      use its own printer profile.
+    - PNG resolution: 150, 300 (default), 360 or 600 DPI; DPI written into the file.
+    - PDF image quality: keep original resolution (default), or limit to 600 or 300 DPI to make
+      large files smaller.
+    - Mirror (off by default).
+    - File name (default `printsheet-<width>cm-<length>m-<yyyy-mm-dd>`).
+    - A summary line: final size in cm, length in meters, number of designs, warnings count.
+    - Export is blocked with a message when the sheet is empty or longer than 500 cm.
+17. No blank space added at the start or end. Background always transparent.
+
+### Platform
+
+18. Runs fully in the browser. Images never leave the computer; no network requests after the
+    page loads. Shipped as one self-contained HTML file that works opened from disk, and hosted
+    at `https://printsheet.dhia.app`. Chrome and Edge on desktop are the supported browsers.
+19. Fast with many designs: the canvas shows downscaled previews (long side at most 2048 px);
+    exports always use the full-resolution originals.
+20. Interface in English.
+
+## Non-goals
+
+- Text tool, shapes, background removal, image editing, filters.
 - Several sheets in one project.
-- Customers, ordering, accounts, hosting.
-- Being part of the B7R app. This is a separate project.
+- Accounts, cloud storage, ordering, pricing.
+- Phones and tablets (the page must not break on them, but editing targets desktop).
+- Arabic interface (possible later).
 
-## Anti-goals (failure even if it "works")
+## Anti-goals
 
 - The printed size differs from the size shown on screen.
-- The export loses resolution, e.g. by flattening the sheet into one low-resolution image for
-  the PDF.
-- Images uploaded to any server or third party.
-- A CMYK option presented as printer-accurate when it is a generic conversion.
+- The export loses resolution (e.g. flattening the PDF into a low-resolution image).
+- Images uploaded anywhere.
+- The CMYK option presented as printer-accurate.
+- Silent data loss (a failed autosave, a project file that does not reopen what was saved).
 
 ## Constraints
 
-- **Units and accuracy.** Geometry is stored in millimetres; the screen is only a view.
-  1 inch = 25.4 mm, 1 pt = 25.4/72 mm.
-- **PDF keeps originals.** Each (trimmed) image is embedded once at full pixel resolution and
-  placed with a transform (position, scale, rotation). The sheet is never rasterised for the
-  PDF. Duplicates reuse the same embedded image. Transparency is kept as a soft mask.
-- **Sheet length.** Length = lowest edge of the lowest design, rounded up to the next
-  centimetre. The shop has no length limit, but a standard PDF page cannot exceed 508 cm, so one
-  sheet is capped at 5 m; past that the tool tells Dhia to start a second sheet.
-- **PNG export memory.** A 60 cm × 1 m sheet at 300 DPI is 7087 × 11811 px (about 335 MB of
-  raw RGBA). The PNG export must work up to the 5 m cap without crashing the tab, e.g. by
-  rendering and encoding in horizontal strips; if a length cannot be exported as one PNG, the
-  tool says so clearly and offers parts.
-- **CMYK.** Converted with a standard, freely redistributable press profile (e.g. ISO Coated v2
-  from ECI, or equivalent), keeping transparency (CMYK image plus soft mask). The export dialog
-  says it is a generic conversion and that RGB lets the shop's software use its own printer
-  profile.
-- **Starting size.** A new image lands at its 300 DPI size, shrunk to fit the sheet width if it
-  is wider.
-- **How it runs.** Opened by double-clicking one HTML file in Chrome or Edge on Windows, with no
-  install and no local server.
-- **Saving work.** The current sheet (layout and images) autosaves in the browser, so a refresh
-  or accidental close does not lose it. "Save project" / "Open project" writes and reads a
-  single file, to move a sheet between PCs or keep it for a reorder.
-- **Interface language.** English.
+- Geometry stored in millimetres; the screen is only a view. 1 in = 25.4 mm, 1 pt = 25.4/72 mm.
+- PDF: each image embedded once at its original (or chosen limit) resolution, placed with a
+  transform; transparency kept as a soft mask (RGB and CMYK); never rasterised as a whole.
+  Page size limit: 500 cm (PDF's 200 inch page limit).
+- PNG: rendered and encoded in horizontal strips so long sheets at high DPI do not exhaust
+  memory.
+- CMYK profile: FOGRA39L_coated from colord via TeX Live's colorprofiles (zlib licence,
+  "free of known copyright restrictions"); its notice ships with the app.
+- Licence of the app: MIT. Third-party notices for bundled libraries.
 
 ## Approaches considered
 
 | Approach | Trade-off | Decision |
 | --- | --- | --- |
-| A. Web page that runs fully on the PC (one HTML file) | No install, no server, images stay local, can be put on a link later at no cost | **Picked by Dhia** |
-| B. Installed desktop program (e.g. Electron) | Native feel, but heavy, harder to update, no gain for this job | Rejected |
-| C. Hosted website with logins | One link, but hosting, accounts and upkeep; overkill for one person's tool | Rejected |
+| A. Web page that runs fully in the browser (one HTML file, also hosted) | No install, no server, images stay local, free hosting | **Picked by the owner** |
+| B. Installed desktop program | Heavy, harder to update | Rejected |
+| C. Hosted website with logins | Hosting, accounts, upkeep | Rejected |
 
-## Decided how
+## Calls made by Claude (open to correction)
 
-- By Dhia: web page on his PC; measurements on the selected design and in a list of all
-  designs; PDF and PNG export; RGB and CMYK; sheet width 58 cm as a setting; trim empty
-  borders; 5 mm cutting-gap warning; mirror option, off by default; no blank space added; no
-  pricing in the tool.
-- Claude's calls, open to correction: DPI thresholds; starting size at 300 DPI; length rounded
-  up to the centimetre; 5 m cap per sheet (PDF limit); autosave plus a project file; English
-  UI; gap measured on boxes, not on pixels.
+DPI thresholds; new image at its 300 DPI size, shrunk to fit; length rounded up to the cm;
+500 cm cap; English UI; gap measured on rectangles not pixels; background view-only (owner's last
+word on it); auto-arrange added back because the owner asked for help organizing; Fixed length
+mode; PNG DPI and PDF quality options; MIT licence; FOGRA39 free profile; desktop Chrome/Edge as
+the supported target.
 
 ## Done means
 
-All of the above works, the unit and PDF tests pass, and one real sheet printed by the shop
-matches the on-screen sizes (Dhia checks with a ruler).
-
-## Interaction details
-
-- Zoom (buttons, Ctrl + wheel, "fit width") and vertical scroll for long sheets.
-- Arrow keys nudge 1 mm, Shift + arrow 10 mm. Delete removes. Ctrl+D duplicates. Ctrl+Z /
-  Ctrl+Shift+Z undo and redo.
-- Duplicate places the copy next to the original, keeping the cutting gap, when there is room.
-- Rotate: 90° buttons plus free rotation by handle. The list shows the design's own
-  width × height; the footprint on the sheet is used for length and gaps.
-- Snap guides to the sheet edges and to other designs' edges at the cutting gap distance.
-
-## Left to the builder
-
-- Stack and libraries (expected: TypeScript, Vite with a single-file build, a canvas editing
-  library such as Fabric.js, a PDF library such as pdf-lib, an ICC-capable colour engine for
-  CMYK). Current stable versions.
-- Project layout and tests: unit tests for unit conversion, trimming, DPI, length, gap
-  detection, PDF geometry; a PDF round-trip test checking page size and image placement; one
-  browser smoke test.
-- Visual design of the editor, within "simple, like Canva".
-- Snap tolerance; autosave storage (IndexedDB expected, since images are large).
+All goals above work in the hosted page and the single file, every automated test passes
+(unit, PDF/PNG cross-check, browser flows), and a person can go from images to an exported file
+without help. A real print at the shop has not been made by Claude and must be checked by the
+owner with a ruler.

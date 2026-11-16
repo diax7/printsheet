@@ -1,219 +1,206 @@
-# DTF Sheet Designer Implementation Plan
+# PrintSheet Implementation Plan (v2)
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** executed inline (superpowers:executing-plans) under the cto-cycle:
+> a CTO review after each phase, GO = score >= 90 and no blocker. Steps use `- [ ]`.
 
-**Goal:** A browser tool, shipped as one double-clickable HTML file, for laying out transparent
-designs on a 58 cm wide DTF sheet with exact cm sizes, and exporting a print-ready PDF (RGB or
-CMYK) or transparent 300 DPI PNG.
+**Goal:** A browser tool, shipped as one self-contained HTML file and hosted at
+printsheet.dhia.app, for laying out transparent designs on a DTF film sheet with exact cm sizes,
+organizing them, and exporting a print-ready PDF (RGB/CMYK) or transparent PNG.
 
-**Architecture:** A pure model in millimetres (designs, assets, settings) is the source of truth;
-Fabric.js is only the view, with 1 canvas unit = 1 mm and zoom via the viewport transform.
-Exports read the model, never the screen: PDF places each original image once with a transform;
-PNG renders in horizontal strips through a streaming PNG encoder.
+**Architecture:** A pure, framework-free model in millimetres (`Sheet`, `Design`, `ImageAsset`,
+`Settings`) held in one store with history; Fabric.js is only the view (1 canvas unit = 1 mm,
+zoom via the viewport transform) and reports gestures back to the store; the DOM panels are plain
+TypeScript modules subscribed to the store. Exports read the model and the full-resolution asset
+bytes, never the screen. Heavy work (PDF/PNG export, CMYK) runs in a Web Worker so the tab stays
+responsive.
 
-**Tech Stack:** TypeScript, Vite + vite-plugin-singlefile, Fabric.js 7, pdf-lib, jsColorEngine
-(CMYK via ICC), idb-keyval (autosave), Vitest, fast-png (tests only), oxlint.
+**Tech Stack:** TypeScript 7, Vite 8 + vite-plugin-singlefile, Fabric.js 7, pdf-lib 1.17,
+jsColorEngine 1.7 (CMYK), idb-keyval (autosave), Vitest 5, Playwright 1.65 (browser flows),
+pdfjs-dist (test-only, independent PDF renderer), fast-png (test-only), oxlint.
 
 **Spec:** `docs/superpowers/specs/2026-11-16-dtf-sheet-designer-design.md`
 
 ## Global Constraints
 
-- Geometry stored in mm. 1 in = 25.4 mm; 1 pt = 25.4/72 mm.
-- Defaults: sheet width 58 cm (setting), cutting gap 5 mm (setting).
-- DPI levels: >= 300 good, 150 to 299 ok, < 150 low.
-- Sheet length = lowest footprint edge, rounded up to the next 10 mm. Max 5000 mm per sheet.
-- New image lands at its 300 DPI size, scaled down to fit the sheet width if wider.
-- Exports: PDF (RGB or CMYK, mirror option off by default); PNG (RGB, 300 DPI, pHYs written,
-  mirror option). No blank space added. No pricing anywhere.
-- Images never leave the machine: no network calls at runtime; all assets bundled.
-- UI language English. Deliverable: `dist/index.html`, opens from `file://` in Chrome/Edge.
-- Dependencies: latest stable versions published at least 1 day ago (`npm view <pkg> time`).
-- Formatter width 100, no relative `..` imports (use the `@/` alias for `src/`).
+- Geometry in mm. 1 in = 25.4 mm; 1 pt = 25.4/72 mm. Sizes shown in cm with one decimal.
+- Sheet width 100..3000 mm; default preset "DTF 58 cm" = 580 mm; built-in "DTF 60 cm" = 600 mm.
+- Cutting gap default 5 mm. DPI levels: >= 300 good, 150..299 ok, < 150 low.
+- Length (Auto) = lowest footprint edge rounded up to the next 10 mm; max 5000 mm.
+- New image: 300 DPI size, scaled to fit the sheet width.
+- Canvas previews: long side <= 2048 px. Exports: originals.
+- No network requests after load. Everything bundled into `dist/index.html`.
+- No relative `..` imports (alias `@/` = `src/`). Lint and type check with zero warnings.
+- Supported: desktop Chrome / Edge. English UI.
 
 ## Review Focus
 
-1. A fully transparent PNG: import must refuse it with a clear error, not add a 0 × 0 design.
-2. A design rotated (e.g. 45°) near an edge: edge, gap and length checks use the rotated
-   footprint, not the unrotated box.
-3. A very large source image (e.g. 8000 × 8000 px): import stays responsive and the PDF embeds
-   it at full resolution once, however many copies are placed.
-4. Export with an empty sheet, or a sheet longer than 5000 mm: export is blocked with a message.
-5. Autosave failing (storage quota exceeded): the user sees an error; work is not silently lost.
+1. Fully transparent PNG → refused with a message, never a 0 × 0 design.
+2. Rotated design near an edge → edge, gap and length checks use the rotated footprint.
+3. 8000 × 8000 px source → import responsive, PDF embeds it once however many copies.
+4. Empty sheet or > 5000 mm → export blocked with a message.
+5. Autosave quota exceeded / project file from a future version / corrupt file → visible error,
+   current work untouched.
+6. PDF vs PNG disagreement (y flip, rotation sign, mirror, soft mask) → caught by rendering the
+   PDF with an independent renderer and comparing with the PNG.
+
+## File map
+
+```
+index.html                 app shell (toolbar, canvas area, side panel, dialogs)
+src/main.ts                boot: load prefs + autosave, mount views
+src/styles.css
+src/model/types.ts         Sheet, Design, ImageAsset, Settings, Preset, ExportOptions
+src/model/units.ts         mm/pt/px conversions, formatting
+src/model/geometry.ts      corners, footprint, length, DPI, polygon distance, initial size
+src/model/checks.ts        findIssues, exportBlocker
+src/model/arrange.ts       auto-arrange (shelf packing), add-copies placement
+src/model/align.ts         align and distribute
+src/model/ops.ts           pure sheet operations (add, update, remove, duplicate, reorder, flip)
+src/store/store.ts         state + subscribe + history integration
+src/store/history.ts       undo/redo stack
+src/store/persist.ts       autosave (idb-keyval), preferences (localStorage)
+src/store/project-file.ts  .printsheet serialize/parse (versioned)
+src/image/trim.ts          trim bounds, transparency detection (pure)
+src/image/import.ts        decode, trim, preview, asset creation (browser)
+src/editor/canvas.ts       Fabric view: sync, gestures, clamp, snap, labels
+src/editor/rulers.ts       cm rulers
+src/editor/toolbar.ts      zoom, background, grid, add, undo/redo, export button
+src/editor/panel.ts        sheet settings, design list, selection inspector
+src/editor/export-dialog.ts
+src/editor/toast.ts
+src/export/pdf.ts          buildPdf (pure, runs in worker and Node tests)
+src/export/cmyk.ts         rgbaToCmyk via jsColorEngine + FOGRA39
+src/export/png-stream.ts   streaming PNG encoder (pure)
+src/export/png.ts          strip renderer (OffscreenCanvas)
+src/export/worker.ts       export worker entry
+src/export/client.ts       main-thread wrapper for the worker
+src/assets/cmyk-profile.icc
+tests/unit/*.test.ts       Vitest (Node)
+tests/e2e/*.spec.ts        Playwright (Chromium), against dist/index.html via file:// and,
+                           after deploy, against the live URL
+tests/fixtures/            generated PNG/JPG fixtures (asymmetric shapes, alpha edges)
+```
 
 ---
 
-### Task 1: Project scaffold and the model (units, geometry, checks)
+## Phase 1: Model core
 
-**Files:**
-- Create: `package.json`, `tsconfig.json`, `vite.config.ts`, `.gitignore`, `.oxlintrc.json`
-- Create: `src/model/types.ts`, `src/model/units.ts`, `src/model/geometry.ts`, `src/model/checks.ts`
-- Test: `tests/model.test.ts`
+**Produces** (exact names other phases use):
+- `types.ts`: `ImageAsset { id; name; bytes: Uint8Array /* trimmed PNG */; widthPx; heightPx;
+  hasTransparency; preview?: Blob }`; `Design { id; assetId; name; xMm; yMm /* centre */;
+  widthMm; heightMm; angleDeg; flipX; flipY; locked }` (array order = stacking order);
+  `Settings { sheetWidthMm; lengthMode: 'auto'|'fixed'; fixedLengthMm; gapMm }`;
+  `Sheet { designs: Design[]; settings: Settings }`; `Preset { id; name; widthMm; builtIn }`;
+  `ExportOptions { format: 'pdf'|'png'; color: 'rgb'|'cmyk'; pngDpi: 150|300|360|600;
+  pdfMaxDpi: 'original'|600|300; mirror: boolean; fileName: string }`;
+  constants `DEFAULT_SETTINGS`, `BUILT_IN_PRESETS`, `MAX_SHEET_LENGTH_MM = 5000`,
+  `MIN_WIDTH_MM = 100`, `MAX_WIDTH_MM = 3000`.
+- `units.ts`: `mmToPt`, `mmToPx(mm, dpi)`, `pxToMm(px, dpi)`, `formatCm(mm)` → `"30.0"`,
+  `formatM(mm)` → `"1.37 m"`.
+- `geometry.ts`: `corners(d)`, `footprint(d)`, `contentLengthMm(designs)` (rounded up to 10 mm),
+  `sheetLengthMm(sheet)` (auto → content, fixed → fixedLengthMm), `effectiveDpi(d, asset)`,
+  `dpiLevel(dpi)`, `polygonDistance(a, b)`, `initialSize(asset, sheetWidthMm)`.
+- `checks.ts`: `Issue { kind: 'low-dpi'|'ok-dpi'|'no-transparency'|'outside'|'too-close'|
+  'past-length'; otherId? }`, `findIssues(sheet, assets)`, `exportBlocker(sheet)`.
+- `ops.ts`: `addDesigns`, `updateDesign`, `removeDesigns`, `duplicateDesigns`,
+  `reorder(id, 'forward'|'back'|'front'|'bottom')`, all pure `(sheet, ...) => Sheet`.
+- `align.ts`: `align(sheet, ids, edge)`, `distribute(sheet, ids, axis)`.
+- `arrange.ts`: `autoArrange(sheet, ids | 'all', { allowRotate })` (shelf packing: sort by
+  footprint height desc, fill rows left to right with `gapMm`, rows top to bottom; with rotation,
+  rotate a design 90° when that lowers the row height and still fits; locked designs stay and are
+  treated as obstacles); `placeCopies(sheet, id, count)`.
 
-**Interfaces:**
-- Produces:
-  - `types.ts`: `ImageAsset { id: string; name: string; pngBlob: Blob; widthPx: number;
-    heightPx: number; hasTransparency: boolean }`; `Design { id: string; assetId: string;
-    xMm: number; yMm: number; widthMm: number; heightMm: number; angleDeg: number }` (x, y =
-    centre of the design; array order = stacking order); `Settings { sheetWidthMm: number;
-    gapMm: number }`; `Sheet { designs: Design[]; settings: Settings }`;
-    `DEFAULT_SETTINGS = { sheetWidthMm: 580, gapMm: 5 }`; `MAX_SHEET_LENGTH_MM = 5000`.
-  - `units.ts`: `mmToPt(mm)`, `mmToPx(mm, dpi)`, `pxToMm(px, dpi)`, `formatCm(mm): string`
-    (one decimal, e.g. `"30.0"`), `formatM(mm): string` (two decimals, e.g. `"1.37 m"`).
-  - `geometry.ts`: `corners(d: Design): Point[]` (rotated rectangle, clockwise);
-    `footprint(d): { minX; minY; maxX; maxY }`; `sheetLengthMm(designs): number`;
-    `effectiveDpi(d, asset): number` (min of the two axes); `dpiLevel(dpi): 'good'|'ok'|'low'`;
-    `polygonDistance(a: Point[], b: Point[]): number` (0 when overlapping, via SAT for overlap
-    else min point-to-segment distance); `initialSize(asset, sheetWidthMm): { widthMm; heightMm }`.
-  - `checks.ts`: `Issue = { kind: 'low-dpi'|'ok-dpi'|'no-transparency'|'outside'|'too-close';
-    otherId?: string }`; `findIssues(sheet, assets: Map<string, ImageAsset>): Map<string, Issue[]>`;
-    `exportBlocker(sheet): string | null` (message for empty sheet or length > 5000 mm).
+**Tests (tests/unit/model.test.ts, ops.test.ts, arrange.test.ts)**, each watched failing first:
+units round-trips; length rounding (100 → 100, 100.4 → 110, empty → 0); 90° footprint swap;
+effectiveDpi 3000 px over 254 mm → 300; dpiLevel boundaries 300/299/150/149; initialSize fit;
+issues: crossing x = width, crossing y = 0, 45° corner crossing x = 0, 3 mm apart with gap 5,
+6 mm apart, overlapping, no-transparency, past fixed length; exportBlocker empty / 5010 / 4990;
+ops immutability (input sheet unchanged); reorder; align left/centre on rotated designs uses
+footprints; arrange: results inside width, pairwise distance >= gap, no overlap with locked
+designs, deterministic, total length <= naive stacking, rotation reduces length on a tall/wide
+mix; placeCopies count and gap; property test (random designs, 200 runs) that arrange output
+always satisfies width + gap invariants.
 
-- [ ] **Step 1: Scaffold.** `npm init`, add deps; scripts `dev`, `build` (vite build with
-  singlefile), `test` (vitest run), `lint` (oxlint), `typecheck` (tsc --noEmit). tsconfig strict
-  + `noUncheckedIndexedAccess`, path alias `@/*` → `src/*` (mirrored in vite and vitest config).
-- [ ] **Step 2: Write failing tests** in `tests/model.test.ts`:
-  - `mmToPt(25.4) === 72`; `mmToPx(25.4, 300) === 300`; `formatCm(300) === '30.0'`;
-    `formatM(1370) === '1.37 m'`.
-  - `sheetLengthMm` of one 100 × 100 design centred at (50, 50) → 100; at y-centre 50.4 with
-    height 100 → 110 (rounded up to 10 mm); empty → 0.
-  - Rotating a 100 × 20 design by 90° gives a footprint 20 wide and 100 tall.
-  - `effectiveDpi` of a 3000 × 1500 px asset placed at 254 × 127 mm → 300; `dpiLevel(300)
-    === 'good'`, `dpiLevel(299) === 'ok'`, `dpiLevel(149) === 'low'`.
-  - `initialSize` of 6000 × 3000 px (508 × 254 mm at 300 DPI) on a 580 mm sheet → unchanged;
-    of 9000 × 3000 px → widthMm 580, heightMm ≈ 193.33.
-  - `findIssues`: design whose footprint crosses x = 580 → `outside`; two designs 3 mm apart
-    with gap 5 → both `too-close`; 6 mm apart → none; overlapping → `too-close`; 45°-rotated
-    square whose corner crosses x = 0 → `outside`; asset with `hasTransparency: false` →
-    `no-transparency`.
-  - `exportBlocker` → message for no designs and for length 5010 mm; null for 4990 mm.
-- [ ] **Step 3: Run** `npm test` → FAIL (modules missing).
-- [ ] **Step 4: Implement** the four model files.
-- [ ] **Step 5: Run** `npm test && npm run typecheck && npm run lint` → all pass, 0 warnings.
-- [ ] **Step 6: Commit** `Add sheet model: units, geometry and checks`.
+## Phase 2: Image pipeline
 
-### Task 2: Image import with trimming
+**Produces:** `trimBounds(rgba, w, h)`, `hasTransparentPixels(rgba)`; `importFiles(files:
+File[] | Blob[]): Promise<{ assets: ImageAsset[]; errors: string[] }>` (createImageBitmap →
+OffscreenCanvas → trim → PNG bytes; preview downscaled to 2048 px; one failure does not stop the
+others; errors: `"<name>" is fully transparent`, `"<name>" could not be read as an image`).
 
-**Files:**
-- Create: `src/image/trim.ts`, `src/image/import.ts`
-- Test: `tests/trim.test.ts`
+**Tests:** trim bounds (inner box, none, full, single pixel, alpha edge at 1); transparency flag;
+browser test (Phase 3 e2e) imports a fixture with a 200 px transparent border and shows the
+trimmed size.
 
-**Interfaces:**
-- Produces: `trimBounds(rgba: Uint8ClampedArray, w: number, h: number): { x; y; w; h } | null`
-  (bounds of pixels with alpha > 0; null when none); `hasTransparentPixels(rgba): boolean`;
-  `importFile(file: File): Promise<ImageAsset>` (browser: `createImageBitmap` → OffscreenCanvas
-  → trim → `convertToBlob({ type: 'image/png' })`; throws `Error('"<name>" is fully
-  transparent')` or `Error('"<name>" is not an image')`).
+## Phase 3: Editor shell and canvas
 
-- [ ] **Step 1: Failing tests:** 10 × 10 image with opaque pixels only in rows 2–4, cols 3–6 →
-  `{ x: 3, y: 2, w: 4, h: 3 }`; all alpha 0 → null; all opaque → full bounds and
-  `hasTransparentPixels` false.
-- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** `Add image import with transparent border trimming`.
+**Produces:** `createStore(initial)` with `get()`, `set(mutator, { record })`, `select(ids)`,
+`undo()`, `redo()`, `subscribe(fn)`; `mountCanvas(el, store)`; rulers; toolbar.
 
-### Task 3: Editor canvas
+Behaviour: sheet as a rectangle with the chosen background (checkerboard pattern for
+transparent); canvas sized to the sheet's length + 50 cm room below (auto mode); Fabric images
+from previews scaled so `widthMm` matches; clamp so footprints stay within 0..width and y >= 0;
+snapping (6 screen px) to sheet edges, other designs' edges and edges + gap; size label above
+the selection; multi-select via Fabric ActiveSelection, committed back to individual designs on
+`object:modified`; keyboard: arrows 1 mm / Shift 10 mm, Delete, Ctrl+D, Ctrl+A, Ctrl+Z,
+Ctrl+Shift+Z, Ctrl+Y, Ctrl+V (paste images), Escape; zoom: buttons, Ctrl+wheel around the
+pointer, Fit width, 100% (real size at 96 px/in); drop zone overlay; toasts for errors.
 
-**Files:**
-- Create: `index.html`, `src/styles.css`, `src/main.ts`, `src/editor/canvas.ts`, `src/state.ts`
+**Tests:** history unit tests (order, cap 200, redo cleared after a new change); e2e flows:
+upload fixture → list shows size and the label shows the same size; drag cannot cross edges;
+typed width updates the canvas; undo/redo restores; background switch changes the workspace
+(screenshot compare of a corner pixel); zoom changes on-screen size but not the cm label.
 
-**Interfaces:**
-- Produces: `state.ts`: a small store `{ sheet: Sheet; assets: Map<string, ImageAsset>;
-  selectedId: string | null }` with `subscribe(fn)`, `update(mutator, { record: boolean })`.
-  `canvas.ts`: `mountCanvas(el: HTMLElement, store): void`.
-- Behaviour: 1 Fabric unit = 1 mm; sheet drawn as a white rectangle `sheetWidthMm` wide and
-  `max(sheetLength + 200, 1000)` mm tall on a grey workspace; cm ruler along top and left;
-  zoom buttons, Ctrl+wheel, "Fit width"; scroll for length. Images are `FabricImage` with
-  `scaleX = widthMm / widthPx`, origin centre, `lockScalingFlip`, uniform scaling by default.
-  On `object:moving` clamp the footprint inside 0..sheetWidthMm and y >= 0, and snap (6 screen
-  px tolerance) to sheet edges and to other designs' edges offset by `gapMm`. While a design is
-  selected or being resized, show a label `W × H cm` above it. Keys: arrows 1 mm, Shift 10 mm,
-  Delete, Ctrl+D duplicate (placed right of, else below, the original at `gapMm`), Ctrl+Z /
-  Ctrl+Shift+Z. Drop zone + "Add images" button call `importFile`; errors show as a toast.
-- [ ] **Step 1: Implement.** **Step 2:** `npm run dev`, verify by hand in the browser: add a PNG,
-  label shows the correct cm, drag cannot pass the edges, snapping works, zoom keeps sizes.
-- [ ] **Step 3: Commit** `Add the editor canvas`.
+## Phase 4: Panel, organizing, persistence
 
-### Task 4: Side panel, settings, history and saving
+**Produces:** side panel (sheet: preset select + save/rename/delete, width, length mode +
+fixed length, gap, background, grid; summary: length, designs, warnings; design list; inspector
+for the selection: name, W, H, aspect lock, angle, rotate ±90, flip H/V, lock, copies, layer
+order, align/distribute for multi-select, arrange); `serializeProject` / `parseProject`
+(version 1, assets base64, unknown version → error); autosave debounced 500 ms with visible
+"Saved" / "Not saved: <reason>" status; preferences in localStorage.
 
-**Files:**
-- Create: `src/editor/panel.ts`, `src/store/history.ts`, `src/store/persist.ts`
-- Test: `tests/history.test.ts`, `tests/project-file.test.ts`
+**Tests:** project round-trip (every field, bytes equal), corrupt and future-version files
+throw clear errors; e2e: reload restores the sheet; save project → new sheet → open project →
+same designs; preset save/select changes width; fixed length shows past-length warning; copies
+N creates N; arrange shortens the sheet; align left aligns footprints.
 
-**Interfaces:**
-- Produces: `History<T>` with `push(snapshot)`, `undo(): T | null`, `redo(): T | null`
-  (cap 100); `serializeProject(sheet, assets): Promise<string>` (JSON, version 1, images as
-  base64 PNG) and `parseProject(text): Promise<{ sheet; assets }>` (throws a clear error on a
-  bad file); `autosave(sheet, assets)` / `loadAutosave()` via idb-keyval (debounced 500 ms;
-  failures surface as a toast).
-- Panel: total length `formatM` in large type; list of all designs (thumbnail, name,
-  `W × H cm`, DPI badge green/amber/red, warning icons with text); clicking a row selects it;
-  selected design gets W and H inputs in cm (one decimal, aspect lock toggle, default on),
-  rotate ±90° buttons (free rotation stays on the canvas handle), Bring forward / Send back,
-  Duplicate and Delete; settings for sheet width (cm) and cutting gap (mm); Save / Open project.
-- [ ] **Step 1: Failing tests:** history undo/redo order and cap; project round-trip keeps
-  every design field and image bytes; `parseProject('{}')` throws.
-- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS; manual check that a
-  refresh restores the sheet.
-- [ ] **Step 5: Commit** `Add design list, settings, undo and saving`.
+## Phase 5: Export
 
-### Task 5: PDF export (RGB, CMYK, mirror)
+**Produces:** `buildPdf(sheet, assets, opts, cmyk?: CmykConverter): Promise<Uint8Array>`;
+`rgbaToCmyk`; `encodePng({ width, height, dpi, rowsPerStrip, renderStrip })`;
+`renderStripRgba(...)`; worker protocol `{ type: 'export', sheet, assets, opts }` →
+`{ type: 'progress', done, total }` / `{ type: 'done', blob, fileName }` / `{ type: 'error',
+message }`; export dialog.
 
-**Files:**
-- Create: `src/export/pdf.ts`, `src/export/cmyk.ts`, `src/assets/cmyk-profile.icc`
-- Test: `tests/pdf.test.ts`
+PDF details: page = width × length in pt; each asset embedded once per (asset, resolution
+limit) — RGB via `embedPng`; CMYK as a Flate image XObject `/DeviceCMYK` 8 bpc with a
+`/DeviceGray` `/SMask`; designs drawn with `cm` (translate to centre with y flipped, rotate by
+−angle, scale by ±size for flips, translate −0.5); mirror wraps everything in
+`[-1 0 0 1 W 0]`; optional downsampling to the chosen max DPI per design's placed size (largest
+placement of that asset). PNG: IHDR RGBA 8-bit, pHYs, IDAT via `CompressionStream('deflate')`
+fed strip by strip, CRC32, IEND.
 
-**Interfaces:**
-- Produces: `buildPdf(sheet, assets, opts: { color: 'rgb'|'cmyk'; mirror: boolean }):
-  Promise<Uint8Array>`; `rgbaToCmyk(rgba, w, h): Promise<{ cmyk: Uint8Array; alpha: Uint8Array }>`.
-- Page: `mmToPt(sheetWidthMm)` × `mmToPt(sheetLengthMm)`. Each asset embedded once (RGB:
-  `embedPng`; CMYK: a Flate image XObject, `/DeviceCMYK`, 8 bpc, with a `/DeviceGray` `/SMask`
-  from alpha, built via `pdfDoc.context`). Each design drawn with `q`, `cm` (translate to centre
-  in PDF coords with y flipped, rotate by `-angleDeg`, scale to size, translate −0.5), `Do`, `Q`.
-  Mirror: an outer `cm` of `[-1 0 0 1 pageWidth 0]`. CMYK uses jsColorEngine with a freely
-  redistributable press profile (check its licence; record it in README); the export dialog
-  shows: "CMYK here is a generic conversion. RGB lets the print shop's software use its own
-  printer profile."
-- [ ] **Step 1: Failing tests** (Node, PNGs made with fast-png): page size for 580 × 1000 mm is
-  1644.09 × 2834.65 pt (±0.01); two designs from one asset → exactly one image XObject; the
-  image placement matrix for a 100 × 50 mm design at centre (60, 40), unrotated, puts its
-  lower-left at (10 mm, length − 65 mm) in pt; mirror moves it to (sheetWidth − 110 mm);
-  CMYK export has a `/DeviceCMYK` image with an `/SMask`; opaque pure white RGB → CMYK 0,0,0,0.
-- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS.
-- [ ] **Step 5: Commit** `Add PDF export with RGB, CMYK and mirror`.
+**Tests:** unit: page size 580 × 1000 mm → 1644.09 × 2834.65 pt; one XObject for two copies;
+placement matrix numbers for a known design (plain, rotated 30°, flipped, mirrored); CMYK
+XObject has `/DeviceCMYK` and `/SMask`; white → 0,0,0,0; downsampling reduces pixel count to the
+limit; PNG encoder round trip via fast-png incl. pHYs = 11811 px/m at 300 DPI.
+**Cross-check (e2e, in Chromium):** build a sheet with an asymmetric fixture (an "F" shape with
+soft alpha edges) placed plain, rotated 30°, flipped; export PNG at 150 DPI and PDF (RGB, CMYK,
+mirrored); render the PDF with pdf.js at the same DPI; compare alpha masks (IoU >= 0.98) and
+mean colour per region (RGB within 6/255). Mirror check: PDF-mirrored equals PNG-mirrored.
 
-### Task 6: PNG export (streamed in strips)
+## Phase 6: Hardening, docs, deploy
 
-**Files:**
-- Create: `src/export/png-stream.ts`, `src/export/png.ts`
-- Test: `tests/png-stream.test.ts`
-
-**Interfaces:**
-- Produces: `encodePng({ width, height, dpi, rowsPerStrip, renderStrip(y0: number, rows:
-  number): Promise<Uint8ClampedArray> }): Promise<Blob>`; `exportPng(sheet, assets,
-  { mirror }): Promise<Blob>`.
-- Encoder: signature, IHDR (8-bit RGBA), pHYs (`round(dpi / 0.0254)` px per metre), then for
-  each strip prepend filter byte 0 to every row and write it into a `CompressionStream
-  ('deflate')` (zlib format, what IDAT needs), emitting IDAT chunks with CRC32 as compressed
-  data arrives, then IEND. Only one strip of raw pixels exists in memory at a time.
-  `exportPng` renders each strip (512 rows) on an OffscreenCanvas by drawing every design whose
-  footprint intersects the strip, from bitmaps decoded once.
-- [ ] **Step 1: Failing tests:** encode a 300 × 1000 image in strips of 128 rows from a
-  generator; decode with fast-png → same pixels, pHYs = 11811 px/m.
-- [ ] **Step 2: Run** → FAIL. **Step 3: Implement.** **Step 4: Run** → PASS; manual export of a
-  1 m sheet opens in an image viewer at 58 × 100 cm.
-- [ ] **Step 5: Commit** `Add streamed transparent PNG export`.
-
-### Task 7: Export dialog, single-file build, smoke test
-
-**Files:**
-- Create: `src/editor/export-dialog.ts`, `tests/e2e/smoke.spec.ts`, `playwright.config.ts`,
-  `README.md`
-
-- [ ] **Step 1:** Export dialog: format PDF / PNG, colour RGB / CMYK (CMYK disabled for PNG),
-  mirror checkbox (off), blocked with `exportBlocker` message; download named
-  `dtf-sheet-<length>m-<yyyy-mm-dd>.<ext>`; progress while exporting.
-- [ ] **Step 2:** `npm run build` → one `dist/index.html` with no external requests.
-- [ ] **Step 3:** Playwright smoke against `file://…/dist/index.html`: upload a fixture PNG, the
-  list shows its size, the length shows, PDF export downloads a file starting with `%PDF`.
-- [ ] **Step 4:** README: how to open, what each warning means, CMYK note, profile licence.
-- [ ] **Step 5:** `npm test && npm run typecheck && npm run lint && npx playwright test` → pass.
-- [ ] **Step 6: Commit** `Add export dialog and single-file build`.
+- Stress in the browser: 8000 × 8000 fixture import time and responsiveness; 40 designs drag
+  smoothness (frame time); 5 m PNG at 300 DPI completes without crashing; 600 DPI 1 m.
+- Visual QA: screenshots of empty state, busy sheet, dialogs, dark background; fix what looks
+  wrong. Keyboard focus visible; buttons have labels; contrast.
+- README (what it is, how to use, warnings explained, export settings explained, privacy, CMYK
+  note, run locally, licence), LICENSE (MIT), THIRD_PARTY_NOTICES (Fabric MIT, pdf-lib MIT,
+  jsColorEngine MPL-2.0, idb-keyval Apache-2.0, FOGRA39 zlib).
+- Public docs: the spec and plan use neutral wording (no personal details).
+- GitHub: public repo `diax7/printsheet`, push `main`. Vercel: project `printsheet`, static
+  `dist/`, connected to the repo; domain `printsheet.dhia.app` only after confirming no other
+  project owns it. Re-run the e2e suite against the live URL, asserting no request leaves the
+  origin.

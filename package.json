@@ -1,0 +1,31 @@
+{
+  "name": "dtf-sheet-designer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lay out transparent designs on a DTF film sheet and export a print-ready PDF or PNG.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "lint": "oxlint --deny-warnings src tests",
+    "e2e": "playwright test"
+  },
+  "dependencies": {
+    "fabric": "^7.4.0",
+    "idb-keyval": "^6.3.0",
+    "jscolorengine": "^1.7.1",
+    "pdf-lib": "^1.17.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.1",
+    "@types/node": "^24.19.2",
+    "fast-png": "^8.0.0",
+    "oxlint": "^1.93.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8",
+    "vite-plugin-singlefile": "^2.3.4",
+    "vitest": "^5.1.0"
+  }
+}
