@@ -8,6 +8,11 @@ import { filmLengthMm } from '@/model/pages';
 import { byId } from '@/editor/dom';
 import type { Store } from '@/store/store';
 
+/**
+ * The File drop-down is deliberately a disclosure (a button with aria-expanded that shows a group
+ * of the existing buttons), not a role="menu": the same New, Open and Save buttons sit in the bar
+ * on wider windows, keep their ids, and are reached with Tab like any button.
+ */
 function mountFileMenu(): void {
   const toggle = byId<HTMLButtonElement>('file-menu');
   const group = byId('file-group');
