@@ -413,7 +413,7 @@ function renderMany(ctx: Ctx, ids: string[]): HTMLElement {
         'label',
         { class: 'checkbox', style: 'margin-bottom:8px' },
         allowRotate,
-        'Allow turning 90° to save film',
+        'Allow quarter turns to save film',
       ),
       textButton('arrange', 'Arrange selection', () => ctx.arrange(ids)),
     ),

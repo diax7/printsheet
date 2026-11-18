@@ -54,8 +54,9 @@ export interface SmartArrangeOptions {
 }
 
 export const DEFAULT_BUDGET_MS = 4000;
-/** Layouts the rectangle search may try before the shape search starts. */
+/** Layouts the rectangle search may try before the shape search starts, and its share of the time. */
 const BOX_PASSES = 40;
+const BOX_SHARE = 0.1;
 /**
  * How much longer (mm) a changed order may make the layout and still often be kept at the start
  * of the search; it falls to zero as the time runs out.
@@ -324,10 +325,14 @@ function searchShapes(search: Search, masks: Masks): void {
     expired: () => search.now() >= search.deadline,
   });
   const free = moving.map(() => -1);
-  const starts = startOrders(moving).flatMap((order): Genome[] => [
+  const orders = startOrders(moving);
+  const starts = orders.flatMap((order): Genome[] => [
     { order, pins: free, rule: 'bottom' },
     { order, pins: free, rule: 'top' },
   ]);
+  // First of all one placement with every design at its own angle: a quarter of the work, so a
+  // job of hundreds of designs has a nested layout before the time is up.
+  starts.unshift({ order: orders[1] as number[], pins: moving.map(() => 0), rule: 'bottom' });
   anneal(search, {
     starts,
     turnCount: turns.length,
@@ -416,11 +421,16 @@ function bestLayout(search: Search, ids: ReadonlySet<string>): Scored {
   const { sheet } = search;
   const { masks } = search.options;
   const shape = sheet.settings.spacing === 'shape' && masks !== undefined;
-  // Rectangles are the quick part; in Real shape they only set the bar for the shape search.
-  const { maxPasses } = search;
-  if (shape) search.maxPasses = Math.min(maxPasses, BOX_PASSES);
+  // In Real shape the rectangle search only sets the bar: a few layouts, a small share of the
+  // time (on hundreds of designs one rectangle layout already takes a while).
+  const { maxPasses, deadline } = search;
+  if (shape) {
+    search.maxPasses = Math.min(maxPasses, BOX_PASSES);
+    search.deadline = search.now() + (deadline - search.now()) * BOX_SHARE;
+  }
   searchBoxes(search);
   search.maxPasses = maxPasses;
+  search.deadline = deadline;
   const boxes = search.best as Scored;
   if (!shape) return boxes;
   searchShapes(search, masks);

@@ -56,6 +56,46 @@ test('a new sheet measures the gap between real shapes, and remembers another ch
   expect((await state(page)).sheet.settings.spacing).toBe('box');
 });
 
+test('a sheet saved before there was a choice opens with real shapes, until Rectangles is chosen', async ({
+  page,
+}) => {
+  await ells(page, 2);
+  await page.click('[data-spacing="box"]');
+  await expect(page.locator('#save-status')).toHaveText('Saved in this browser');
+  // As the app before this choice left things: a sheet saved as rectangles, and no choice made.
+  await page.evaluate(() => {
+    const key = 'printsheet:prefs:v1';
+    const prefs = JSON.parse(localStorage.getItem(key) ?? '{}') as Record<string, unknown>;
+    delete prefs['spacing'];
+    localStorage.setItem(key, JSON.stringify(prefs));
+  });
+  await page.reload();
+  await expect(page.locator('#save-status')).toHaveText('Restored your last sheet');
+  expect((await state(page)).sheet.settings.spacing).toBe('shape');
+  await expect(page.locator('[data-spacing="shape"]')).toHaveAttribute('aria-checked', 'true');
+  // Once Rectangles is chosen, a saved sheet opens exactly as saved.
+  await page.click('[data-spacing="box"]');
+  await expect(page.locator('#save-status')).toHaveText('Saved in this browser');
+  await page.reload();
+  await expect(page.locator('#save-status')).toHaveText('Restored your last sheet');
+  expect((await state(page)).sheet.settings.spacing).toBe('box');
+});
+
+test('Arrange says why when it has to make a sheet longer', async ({ page }) => {
+  await ells(page, 2);
+  await page.click('[data-spacing="box"]');
+  // Overlap the two designs by hand: select both and align them to the same top edge.
+  await page.keyboard.press('Control+a');
+  await page.getByRole('button', { name: 'Align top' }).click();
+  await page.keyboard.press('Escape');
+  expect(await meters(page)).toBe(0.08);
+  await arrange(page);
+  expect(await meters(page)).toBe(0.16);
+  await expect(page.locator('.toast', { hasText: 'Arranged' })).toContainText(
+    '8 cm longer: some designs were closer than the cutting gap',
+  );
+});
+
 test('Arrange nests real shapes into less film than rectangles need', async ({ page }) => {
   await ells(page, 2);
   await page.click('[data-spacing="box"]');

@@ -76,12 +76,27 @@ function merged(sent: Sheet, arranged: Sheet): Sheet {
   };
 }
 
-function report(before: number, after: number): void {
-  toast(
-    after < before
-      ? `Arranged. The film is now ${metres(after)}, ${((before - after) / 10).toFixed(0)} cm shorter.`
-      : `Arranged. The film is ${metres(after)}.`,
-  );
+/** Says what Arrange did to the film length. */
+function report(sent: Sheet, next: Sheet): void {
+  const before = filmLengthMm(sent);
+  const after = filmLengthMm(next);
+  const change = `${(Math.abs(before - after) / 10).toFixed(0)} cm`;
+  if (after < before) {
+    toast(`Arranged. The film is now ${metres(after)}, ${change} shorter.`);
+  } else if (after > before) {
+    // Arrange only lengthens a sheet to repair it; say so, or it looks like a bad result.
+    const hint =
+      sent.settings.spacing === 'box'
+        ? ' To let designs sit in the empty corners of others, set "Gap measured between" to Real shapes.'
+        : '';
+    toast(
+      `Arranged. The film is now ${metres(after)}, ${change} longer: some designs were closer than the cutting gap or off the sheet.${hint}`,
+      'info',
+      12000,
+    );
+  } else {
+    toast(`Arranged. The film is ${metres(after)}.`);
+  }
 }
 
 export function mountArrange(deps: ArrangeDeps): ArrangeRunner {
@@ -134,14 +149,14 @@ export function mountArrange(deps: ArrangeDeps): ArrangeRunner {
         toast('The sheet changed while Arrange was working, so nothing was moved.', 'error');
         return;
       }
-      const before = filmLengthMm(sent);
       if (!arranged) {
-        toast(`Arranged. No shorter layout was found: the film stays ${metres(before)}.`);
+        const film = metres(filmLengthMm(sent));
+        toast(`Arranged. No shorter layout was found: the film stays ${film}.`);
         return;
       }
       const next = merged(sent, arranged);
       store.commit(next);
-      report(before, filmLengthMm(next));
+      report(sent, next);
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), 'error');
     } finally {

@@ -13,6 +13,7 @@ import {
   type Design,
   type ImageAsset,
   type Sheet,
+  type Spacing,
 } from '@/model/types';
 import { mountCanvas } from '@/editor/canvas';
 import { drawRulers } from '@/editor/rulers';
@@ -48,8 +49,21 @@ function setPrefs(next: Prefs): void {
   renderAll();
 }
 
-// A new sheet measures the cutting gap the way the user last chose (Real shape at first).
-const store = createStore(emptySheet({ ...DEFAULT_SETTINGS, spacing: prefs.spacing }));
+/** A new sheet measures the cutting gap the way the user last chose (real shapes at first). */
+const newSheetSpacing = (): Spacing => prefs.spacing ?? DEFAULT_SETTINGS.spacing;
+
+/**
+ * A sheet coming from a save or a project file. Until this release every sheet was saved as
+ * "rectangles" without anyone choosing it, because there was no choice to make. So as long as
+ * the user has never picked a spacing in this browser, such a sheet is measured between real
+ * shapes, the default; once they have picked one, saved sheets open exactly as saved.
+ */
+function adopted(sheet: Sheet): Sheet {
+  if (prefs.spacing !== null || sheet.settings.spacing === 'shape') return sheet;
+  return { ...sheet, settings: { ...sheet.settings, spacing: 'shape' } };
+}
+
+const store = createStore(emptySheet({ ...DEFAULT_SETTINGS, spacing: newSheetSpacing() }));
 const maskLoader = createMaskLoader(store);
 const arrange = mountArrange({ store, masks: maskLoader, getAllowRotate: () => prefs.allowRotate });
 hydrateIcons(document);
@@ -347,7 +361,7 @@ async function openProject(file: Blob): Promise<void> {
     await Promise.all([...assets.values()].map((a) => loadPreview(a)));
     autosave.pause(false);
     evictPreviews(new Set(assets.keys()));
-    store.load(sheet, assets);
+    store.load(adopted(sheet), assets);
     toast('Project opened.');
     if (dropped) toast(droppedMessage(dropped, 'opened'), 'error');
   } catch (error) {
@@ -397,7 +411,7 @@ byId('new-sheet').addEventListener('click', async () => {
   evictPreviews(new Set());
   // A new sheet keeps the width, length mode and cutting gap you were using, and measures the
   // gap the way you last chose.
-  store.load(emptySheet({ ...store.get().sheet.settings, spacing: prefs.spacing }), new Map());
+  store.load(emptySheet({ ...store.get().sheet.settings, spacing: newSheetSpacing() }), new Map());
 });
 
 /* ---------- Presets ---------- */
@@ -635,10 +649,10 @@ async function start(): Promise<void> {
       await Promise.all(
         [...saved.assets.values()].map((a) => loadPreview(a).catch(() => undefined)),
       );
-      store.load(saved.sheet, saved.assets);
+      store.load(adopted(saved.sheet), saved.assets);
       saveStatus.textContent = 'Restored your last sheet';
     } else if (saved) {
-      store.load(emptySheet(saved.sheet.settings), new Map());
+      store.load(adopted(emptySheet(saved.sheet.settings)), new Map());
     }
     if (saved?.dropped) toast(droppedMessage(saved.dropped, 'restored'), 'error');
   } catch (error) {
