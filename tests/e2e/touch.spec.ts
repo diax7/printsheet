@@ -433,3 +433,52 @@ test('a drag cut off by the browser leaves the design where it was, and the next
   await page.locator('#undo').click();
   expect((await designs(page))[0]).toEqual(d);
 });
+
+test('a cut-off drag where Touch cannot be built (as on iPhone Safari) leaves touch working', async ({
+  page,
+}) => {
+  const d = await oneBigDesign(page);
+  for (let i = 0; i < 3; i++) await barButton(page, 'Duplicate').click();
+  await barButton(page, 'Deselect').click();
+  await scrollHome(page);
+  await tapOn(page, d);
+  await expect.poll(async () => (await state(page)).selection).toEqual([d.id]);
+  // Safari has the Touch interface but no usable constructor.
+  await page.evaluate(() => {
+    Object.defineProperty(window, 'Touch', {
+      configurable: true,
+      // oxlint-disable-next-line unicorn/consistent-function-scoping -- it runs in the page, so it is defined there.
+      value: function Touch(): never {
+        throw new TypeError('Illegal constructor');
+      },
+    });
+  });
+  const from = await toClient(page, d.xMm, d.yMm);
+  const cdp = await page.context().newCDPSession(page);
+  await touch(cdp, 'touchStart', [from]);
+  for (let i = 1; i <= 4; i++) await touch(cdp, 'touchMove', [{ x: from.x + i * 10, y: from.y }]);
+  await touch(cdp, 'touchCancel', []);
+
+  // One finger on the mat pans (it is not taken for a second finger of a pinch).
+  const stage = await page.locator('#scroller').boundingBox();
+  if (!stage) throw new Error('no stage');
+  const zoom = await page.locator('#zoom-value').textContent();
+  const scroll = await scrollOf(page);
+  const mat = { x: stage.x + 12, y: stage.y + stage.height - 160 };
+  await drag(page, mat, { x: mat.x, y: mat.y - 200 });
+  // The view scrolls with the finger as far as the sheet allows (a pinch would zoom instead).
+  const room = await page.locator('#scroller').evaluate((el) => el.scrollHeight - el.clientHeight);
+  expect(room).toBeGreaterThan(40);
+  expect((await scrollOf(page)).y - scroll.y).toBeCloseTo(Math.min(200, room - scroll.y), -1);
+  await expect(page.locator('#zoom-value')).toHaveText(zoom ?? '');
+
+  // The chosen design is where the store has it, and a normal drag moves it as one step.
+  await scrollHome(page);
+  expect((await designs(page))[0]).toEqual(d);
+  const again = await toClient(page, d.xMm, d.yMm);
+  await drag(page, again, { x: again.x + 40, y: again.y + 60 });
+  const [moved] = await designs(page);
+  expect((moved?.xMm ?? 0) - d.xMm).toBeGreaterThan(20);
+  await page.locator('#undo').click();
+  expect((await designs(page))[0]).toEqual(d);
+});

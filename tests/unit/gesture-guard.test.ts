@@ -68,6 +68,8 @@ describe('mountGestureGuard', () => {
     let suppressedAtEnd = false;
     const guard = mountGestureGuard(fake.canvas, () => redraws++);
     fake.fire('before:transform');
+    // The finger Fabric is still following: a lost touch never told it the finger is gone.
+    Object.assign(fake.canvas, { mainTouchId: 3 });
     const end = fake.canvas.endCurrentTransform.bind(fake.canvas);
     fake.canvas.endCurrentTransform = () => {
       suppressedAtEnd = guard.suppressing();
@@ -76,6 +78,7 @@ describe('mountGestureGuard', () => {
     guard.settle();
     expect(fake.ended()).toBe(1);
     expect(suppressedAtEnd).toBe(true);
+    expect('mainTouchId' in fake.canvas).toBe(false);
     expect(guard.suppressing()).toBe(false);
     expect(redraws).toBe(1);
   });

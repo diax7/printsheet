@@ -258,7 +258,14 @@ function watchFingers(ctx: Ctx): void {
  */
 function endFabricTouch(target: EventTarget | null, at: Spot): void {
   if (!(target instanceof Element) || typeof Touch === 'undefined') return;
-  const finger = new Touch({ identifier: 0, target, clientX: at.x, clientY: at.y });
+  let finger: Touch;
+  try {
+    finger = new Touch({ identifier: 0, target, clientX: at.x, clientY: at.y });
+  } catch {
+    // iPhone Safari has Touch but no usable constructor ("Illegal constructor"). Nothing is
+    // lost: settleGesture() at the next touch ends the transform unsaved and clears the finger.
+    return;
+  }
   target.dispatchEvent(
     new TouchEvent('touchend', {
       bubbles: true,
@@ -272,12 +279,17 @@ function endFabricTouch(target: EventTarget | null, at: Spot): void {
 
 /** The browser cut the touch off: a Fabric drag goes back to where the store has it. */
 function abandon(ctx: Ctx, target: EventTarget | null, at: Spot): void {
-  if (ctx.g.owner === 'fabric') {
-    ctx.deps.view.cancelGesture();
-    ctx.g.fabricCalledOff = true;
-    endFabricTouch(target, at);
+  try {
+    if (ctx.g.owner === 'fabric') {
+      ctx.deps.view.cancelGesture();
+      ctx.g.fabricCalledOff = true;
+      endFabricTouch(target, at);
+    }
+  } finally {
+    // Whatever happened above, the cut-off finger is forgotten: a finger left behind would make
+    // every later touch look like the second finger of a pinch.
+    reset(ctx);
   }
-  reset(ctx);
 }
 
 const touchSpot = (event: TouchEvent): Spot => {

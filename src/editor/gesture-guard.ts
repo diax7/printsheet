@@ -43,6 +43,10 @@ export function mountGestureGuard(canvas: Canvas, redraw: () => void): GestureGu
         suppress = true;
         canvas.endCurrentTransform();
         transforming = false;
+        // A touch Fabric never saw end leaves its finger id behind, and Fabric would ignore the
+        // next touch as not its main one. It is a Fabric internal, cleared here because Fabric
+        // has no handling of a cancelled touch.
+        delete (canvas as unknown as { mainTouchId?: number }).mainTouchId;
       }
       suppress = false;
       redraw();
