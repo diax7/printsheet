@@ -196,3 +196,15 @@ describe('splitForExport', () => {
     expect(splitForExport(s).parts[0]?.sheet.settings.fixedLengthMm).toBe(1000);
   });
 });
+
+describe('splitForExport keeps every design', () => {
+  it('puts every design of a split job into exactly one part, past an empty sheet too', () => {
+    const designs = [design('a', 0, 400), design('b', 500, 400), design('c', 2 * (1000 + G), 300)];
+    const { parts } = splitForExport(split(designs));
+    expect(parts.flatMap((p) => p.sheet.designs.map((d) => d.id)).toSorted()).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
+  });
+});

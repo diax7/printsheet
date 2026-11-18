@@ -9,20 +9,13 @@ import { filmLengthMm, splitForExport } from '@/model/pages';
 import { formatCm, formatM } from '@/model/units';
 import type { ExportOptions, ImageAsset, Sheet } from '@/model/types';
 import { download, ExportCancelled, startExport, type RunningExport } from '@/export/client';
-import { outputKind } from '@/export/output';
+import { defaultFileName, outputKind } from '@/export/output';
 import { pngBlocker, pngSize } from '@/export/png';
 import type { ExportFile } from '@/export/worker';
 import { byId, el, toast } from '@/editor/dom';
 import { exportPreview, type ExportPreview } from '@/editor/export-preview';
 import type { Prefs } from '@/prefs';
 import type { Store } from '@/store/store';
-
-function defaultFileName(sheet: Sheet): string {
-  const date = new Date();
-  const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-  const film = (filmLengthMm(sheet) / 1000).toFixed(2);
-  return `printsheet-${formatCm(sheet.settings.sheetWidthMm).replace('.0', '')}cm-${film}m-${day}`;
-}
 
 /** File names keep letters, digits, spaces, dots, dashes and underscores. */
 export function safeFileName(name: string): string {
@@ -328,7 +321,10 @@ export function openExportDialog(
 ): void {
   const dialog = byId<HTMLDialogElement>('export-dialog');
   const { sheet, assets } = store.get();
-  const opts: ExportOptions = { ...getPrefs().exportOptions, fileName: defaultFileName(sheet) };
+  const opts: ExportOptions = {
+    ...getPrefs().exportOptions,
+    fileName: defaultFileName(sheet, new Date()),
+  };
   const parts = splitForExport(sheet).parts.length;
   let running: RunningExport | null = null;
 

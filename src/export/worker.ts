@@ -77,15 +77,17 @@ type Progress = (done: number, total: number, stage: string) => void;
 
 const onProgress: Progress = (done, total, stage) => post({ type: 'progress', done, total, stage });
 
+/** What every file of one export shares: the images, the options and the CMYK converter. */
+interface ExportContext {
+  map: ReadonlyMap<string, ImageAsset>;
+  options: ExportOptions;
+  /** Built once per export: parsing the profile for every sheet would repeat the slowest step. */
+  toCmyk?: CmykConverter;
+}
+
 /** Builds one PDF of the given sheets (one page each). */
-async function pdfOf(
-  sheets: Sheet[],
-  map: ReadonlyMap<string, ImageAsset>,
-  options: ExportOptions,
-  stage: string,
-): Promise<Blob> {
-  let toCmyk: CmykConverter | undefined;
-  if (options.color === 'cmyk') toCmyk = await createCmykConverter(profileBytes());
+async function pdfOf(sheets: Sheet[], context: ExportContext, stage: string): Promise<Blob> {
+  const { map, options, toCmyk } = context;
   const bytes = await buildPdf(sheets, map, options, {
     pixels,
     ...(toCmyk ? { toCmyk } : {}),
@@ -95,11 +97,8 @@ async function pdfOf(
 }
 
 /** One file per part (a PDF or a PNG each), named `<name>-sheet-2-of-3`. */
-async function filePerPart(
-  parts: ExportPart[],
-  map: ReadonlyMap<string, ImageAsset>,
-  options: ExportOptions,
-): Promise<ExportFile[]> {
+async function filePerPart(parts: ExportPart[], context: ExportContext): Promise<ExportFile[]> {
+  const { map, options } = context;
   const files: ExportFile[] = [];
   for (const part of parts) {
     // "Sheet 2 of 3: adding images" for a split job, "Adding images" for one file.
@@ -115,7 +114,7 @@ async function filePerPart(
             { dpi: options.pngDpi, mirror: options.mirror },
             (d, t) => onProgress(d, t, stage('drawing the PNG')),
           )
-        : await pdfOf([part.sheet], map, options, stage('adding images'));
+        : await pdfOf([part.sheet], context, stage('adding images'));
     files.push({ name: partFileName(options.fileName, part, options.format), blob });
   }
   return files;
@@ -124,19 +123,26 @@ async function filePerPart(
 async function run({ sheet, assets, options }: ExportRequest): Promise<ExportFile[]> {
   const blocker = exportBlocker(sheet);
   if (blocker) throw new Error(blocker);
-  const map = new Map(assets.map((a) => [a.id, a]));
   const { parts } = splitForExport(sheet);
+  // Every design must reach a file. The blocker above already refuses designs on no sheet; this
+  // stops a future change from silently leaving one out of the print.
+  if (parts.reduce((n, p) => n + p.sheet.designs.length, 0) !== sheet.designs.length) {
+    throw new Error('A design is on no sheet, so nothing was exported. Move it onto a sheet.');
+  }
+  const context: ExportContext = { map: new Map(assets.map((a) => [a.id, a])), options };
+  if (options.format === 'pdf' && options.color === 'cmyk') {
+    context.toCmyk = await createCmykConverter(profileBytes());
+  }
   const kind = outputKind(options, parts.length);
   if (kind === 'pdf-pages') {
     const blob = await pdfOf(
       parts.map((p) => p.sheet),
-      map,
-      options,
+      context,
       'Adding images',
     );
     return [{ name: `${options.fileName}.pdf`, blob }];
   }
-  const files = await filePerPart(parts, map, options);
+  const files = await filePerPart(parts, context);
   if (kind !== 'zip') return files;
   onProgress(0, 1, 'Packing the zip');
   return [{ name: `${options.fileName}.zip`, blob: await makeZip(files) }];

@@ -11,6 +11,8 @@ import { el } from '@/editor/dom';
 
 const MAX_WIDTH_PX = 220;
 const MAX_HEIGHT_PX = 260;
+/** A longer file shows only its top, so the preview stays wide enough to tell left from right. */
+const MAX_SHOWN_MM = 600;
 
 /** Draws the sheet onto the canvas, mirrored or not. */
 function drawPreview(canvas: HTMLCanvasElement, sheet: Sheet, mirror: boolean): void {
@@ -49,7 +51,8 @@ export interface ExportPreview {
 export function exportPreview(sheet: Sheet): ExportPreview {
   const { parts } = splitForExport(sheet);
   const first = parts[0]?.sheet ?? sheet;
-  const lengthMm = Math.max(sheetLengthMm(first), contentLengthMm(first.designs), 1);
+  const fullMm = Math.max(sheetLengthMm(first), contentLengthMm(first.designs), 1);
+  const lengthMm = Math.min(fullMm, MAX_SHOWN_MM);
   const widthMm = first.settings.sheetWidthMm;
   const scale = Math.min(MAX_WIDTH_PX / widthMm, MAX_HEIGHT_PX / lengthMm);
   const canvas = el('canvas', {
@@ -68,7 +71,9 @@ export function exportPreview(sheet: Sheet): ExportPreview {
       canvas.dataset['mirrored'] = String(mirror);
       drawPreview(canvas, first, mirror);
       const how = mirror ? 'Mirrored: flipped left to right.' : 'Regular: as on screen.';
-      caption.textContent = parts.length > 1 ? `Sheet 1. ${how}` : how;
+      const which = parts.length > 1 ? `File 1 (sheet ${parts[0]?.sheetNumber ?? 1}). ` : '';
+      const top = fullMm > MAX_SHOWN_MM ? 'Top of the file. ' : '';
+      caption.textContent = `${which}${top}${how}`;
     },
   };
 }
