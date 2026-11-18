@@ -4,7 +4,7 @@ import { DEFAULT_SETTINGS, MAX_DESIGNS, type Design, type Sheet } from '@/model/
 
 const toasts: string[] = [];
 vi.mock('@/editor/dom', () => ({ toast: (message: string) => toasts.push(message) }));
-const { moveLeavingCopies, sheetFix, toggleLock } = await import('@/editor/actions');
+const { flip, moveLeavingCopies, sheetFix, toggleLock } = await import('@/editor/actions');
 
 function design(id: string, over: Partial<Design> = {}): Design {
   return {
@@ -92,5 +92,22 @@ describe('sheetFix', () => {
     const store = createStore(sheetOf([crossing, design('b')], settings));
     expect(sheetFix(store, ['a', 'b'], new Set())?.label).toBe('Move onto a sheet');
     expect(sheetFix(store, ['b'], new Set())).toBeNull();
+  });
+});
+
+describe('flip', () => {
+  it('flips from the design as it is now, not as it was when the button was made', () => {
+    const store = createStore(sheetOf([design('a', { flipY: true })]));
+    flip(store, 'a', 'y');
+    expect(store.get().sheet.designs[0]?.flipY).toBe(false);
+    flip(store, 'a', 'x');
+    flip(store, 'a', 'x');
+    expect(store.get().sheet.designs[0]?.flipX).toBe(false);
+  });
+
+  it('leaves a locked design alone', () => {
+    const store = createStore(sheetOf([design('a', { locked: true })]));
+    flip(store, 'a', 'x');
+    expect(store.get().sheet.designs[0]?.flipX).toBe(false);
   });
 });

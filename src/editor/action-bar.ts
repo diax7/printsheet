@@ -15,9 +15,9 @@
  */
 import { align, distribute, type AlignEdge } from '@/model/align';
 import { findIssues } from '@/model/checks';
-import { reorder, rotateBy, updateDesign, type ReorderTarget } from '@/model/ops';
+import { reorder, rotateBy, type ReorderTarget } from '@/model/ops';
 import type { Design } from '@/model/types';
-import { deleteUnlocked, duplicateSelected, sheetFix, toggleLock } from '@/editor/actions';
+import { deleteUnlocked, duplicateSelected, flip, sheetFix, toggleLock } from '@/editor/actions';
 import { placeBar, type Rect } from '@/editor/bar-placement';
 import type { CanvasView } from '@/editor/canvas';
 import { openCopiesDialog } from '@/editor/copies-dialog';
@@ -94,7 +94,7 @@ function singleButtons(deps: ActionBarDeps, d: Design): BarButton[] {
       label: 'Flip',
       title: 'Flip horizontally',
       disabled: d.locked,
-      run: () => store.commit(updateDesign(store.get().sheet, d.id, { flipX: !d.flipX })),
+      run: () => flip(store, d.id, 'x'),
     },
     moreButton(deps),
   ];
@@ -215,7 +215,7 @@ function moreEntries(deps: ActionBarDeps): MenuEntry[] {
       label: 'Flip vertically',
       icon: 'flip-v',
       disabled: d.locked,
-      run: () => store.commit(updateDesign(store.get().sheet, d.id, { flipY: !d.flipY })),
+      run: () => flip(store, d.id, 'y'),
     },
     SEPARATOR,
     { label: 'Bring forward', icon: 'forward', run: () => order('forward') },
@@ -305,10 +305,10 @@ function barContents(deps: ActionBarDeps, bar: HTMLElement): { render(): void } 
     return first ? singleButtons(deps, first) : [];
   }
 
-  /** Rebuilds the buttons when the selection or its lock and flips change; focus stays put. */
+  /** Rebuilds the buttons when the selection or its lock changes; focus stays put. */
   function render(): void {
     const chosen = selected(deps.store);
-    const next = JSON.stringify(chosen.map((d) => [d.id, d.locked, d.flipX, d.flipY]));
+    const next = JSON.stringify(chosen.map((d) => [d.id, d.locked]));
     if (next === key) return;
     key = next;
     // A menu belongs to the selection it was opened for.

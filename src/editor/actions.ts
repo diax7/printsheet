@@ -10,6 +10,7 @@ import {
   moveOntoSheet,
   removeDesigns,
   roomForDesigns,
+  updateDesign,
   updateDesigns,
 } from '@/model/ops';
 import { offSheetReason } from '@/model/pages';
@@ -86,6 +87,17 @@ export function moveLeavingCopies(
     .filter((d) => patches.has(d.id))
     .map((d) => ({ ...d, id: newId(), locked: false }));
   store.commit(addDesigns(moved, copies), { selection: [...patches.keys()] });
+}
+
+/**
+ * Mirror one design across its vertical (x) or horizontal (y) axis, reading it from the store
+ * at the moment of the click; a locked design stays as it is.
+ */
+export function flip(store: Store, id: string, axis: 'x' | 'y'): void {
+  const { sheet } = store.get();
+  const d = sheet.designs.find((x) => x.id === id);
+  if (!d || d.locked) return;
+  store.commit(updateDesign(sheet, id, axis === 'x' ? { flipX: !d.flipX } : { flipY: !d.flipY }));
 }
 
 /** A button that puts designs back on the sheet: its label and what it does. */
