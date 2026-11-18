@@ -166,7 +166,7 @@ export function mountCanvas(
   const renderListeners: Array<() => void> = [];
   const gestureListeners: Array<(active: boolean) => void> = [];
   let gestureActive = false;
-  const altDrag = mountAltDrag(canvas);
+  const altDrag = mountAltDrag(canvas, store);
 
   const scale = (): number => zoom * PX_PER_MM;
 

@@ -430,6 +430,34 @@ test('Alt + drag leaves a copy in place and moves the design; one undo takes bot
   expect(await designs(page)).toEqual(before);
 });
 
+test('after an Alt + drag copy, the next Alt release stays with the page, once', async ({
+  page,
+}) => {
+  await addImages(page, ['f-shape.png']);
+  // Windows Chrome moves focus to its own menu when Alt is let go and the page does not keep it.
+  await page.evaluate(() => {
+    const seen: boolean[] = [];
+    Object.assign(window, { altReleases: seen });
+    window.addEventListener('keyup', (e) => {
+      if (e.key === 'Alt') seen.push(e.defaultPrevented);
+    });
+  });
+  const d = await only(page);
+  const start = await toClient(page, d.xMm, d.yMm);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 80, start.y + 20, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+  await expect.poll(async () => (await designs(page)).length).toBe(2);
+  await page.keyboard.press('Alt');
+  const releases = await page.evaluate(
+    () => (window as unknown as { altReleases: boolean[] }).altReleases,
+  );
+  expect(releases).toEqual([true, false]);
+});
+
 test('Alt on a corner handle still scales from the centre, without a copy', async ({ page }) => {
   await addImages(page, ['f-shape.png']);
   const d = await only(page);

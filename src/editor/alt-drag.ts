@@ -5,18 +5,43 @@
  * drag of the selection's body counts: Alt on a corner handle keeps Fabric's scale-from-centre.
  */
 import type { Canvas, TMat2D } from 'fabric';
+import { roomForDesigns } from '@/model/ops';
 import type { Design } from '@/model/types';
+import type { Store } from '@/store/store';
 
 export interface AltDrag {
   /** True from the start of an Alt + drag until the mouse is let go. */
   leaving(): boolean;
 }
 
+let altReleaseKept = false;
+
+/**
+ * Windows Chrome moves focus to its own menu bar when Alt is let go without another key, so the
+ * Alt release that ends an Alt + drag copy is kept from it (once).
+ */
+function keepNextAltRelease(): void {
+  if (altReleaseKept) return;
+  altReleaseKept = true;
+  const onKeyUp = (event: KeyboardEvent): void => {
+    if (event.key !== 'Alt') return;
+    event.preventDefault();
+    altReleaseKept = false;
+    window.removeEventListener('keyup', onKeyUp, true);
+  };
+  window.addEventListener('keyup', onKeyUp, true);
+}
+
 /** Follows Alt + drag gestures on the canvas. */
-export function mountAltDrag(canvas: Canvas): AltDrag {
+export function mountAltDrag(canvas: Canvas, store: Store): AltDrag {
   let leaving = false;
   canvas.on('before:transform', ({ e, transform }) => {
     leaving = transform.action === 'drag' && e.altKey;
+  });
+  canvas.on('object:modified', () => {
+    // A copy is made only when the sheet has room for it (else the designs just move).
+    const room = roomForDesigns(store.get().sheet) >= canvas.getActiveObjects().length;
+    if (leaving && room) keepNextAltRelease();
   });
   canvas.on('mouse:up', () => {
     leaving = false;
