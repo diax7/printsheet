@@ -30,6 +30,8 @@ export interface MenuOptions {
   at: HTMLElement | { x: number; y: number };
   /** Where Escape puts focus back (the button that opened it). */
   returnFocus: HTMLElement | null;
+  /** The side of the button to open on when both have room (below unless said). */
+  prefer?: 'above' | 'below';
   /** Focus the first item at once (opened from the keyboard). */
   focusFirst: boolean;
   onClose?(): void;
@@ -69,25 +71,40 @@ function entryElement(entry: MenuEntry): HTMLElement {
   return button;
 }
 
-/** Below the button (above it when there is no room), or at the point; inside the window. */
-function position(menu: HTMLElement, at: MenuOptions['at']): void {
+const MARGIN_PX = 8;
+// Clears the bar around the button (4 px of padding and a 1 px border) by 1 px.
+const GAP_PX = 6;
+
+/**
+ * The menu's top edge: on the preferred side of the anchor (a button, or a point with no
+ * height), on the other side when the preferred one has no room, and always inside the window.
+ */
+export function menuTop(
+  anchor: { top: number; bottom: number },
+  height: number,
+  viewHeight: number,
+  prefer: 'above' | 'below',
+): number {
+  const below = anchor.bottom + GAP_PX;
+  const above = anchor.top - GAP_PX - height;
+  const fitsBelow = below + height <= viewHeight - MARGIN_PX;
+  const fitsAbove = above >= MARGIN_PX;
+  let top = prefer === 'above' ? above : below;
+  if (prefer === 'above' && !fitsAbove && fitsBelow) top = below;
+  if (prefer === 'below' && !fitsBelow && fitsAbove) top = above;
+  return Math.max(MARGIN_PX, Math.min(top, viewHeight - MARGIN_PX - height));
+}
+
+/** Next to the button or at the point, on the preferred side when it fits; inside the window. */
+function position(menu: HTMLElement, options: MenuOptions): void {
+  const { at, prefer = 'below' } = options;
+  const anchor =
+    at instanceof HTMLElement
+      ? at.getBoundingClientRect()
+      : { left: at.x, top: at.y, bottom: at.y };
   const width = menu.offsetWidth;
-  const height = menu.offsetHeight;
-  const margin = 8;
-  let left: number;
-  let top: number;
-  if (at instanceof HTMLElement) {
-    const r = at.getBoundingClientRect();
-    left = r.left;
-    top = r.bottom + 4;
-    if (top + height > window.innerHeight - margin) top = r.top - 4 - height;
-  } else {
-    left = at.x;
-    top = at.y;
-    if (top + height > window.innerHeight - margin) top = at.y - height;
-  }
-  left = Math.max(margin, Math.min(left, window.innerWidth - margin - width));
-  top = Math.max(margin, Math.min(top, window.innerHeight - margin - height));
+  const left = Math.max(MARGIN_PX, Math.min(anchor.left, window.innerWidth - MARGIN_PX - width));
+  const top = menuTop(anchor, menu.offsetHeight, window.innerHeight, prefer);
   menu.style.left = `${Math.round(left)}px`;
   menu.style.top = `${Math.round(top)}px`;
 }
@@ -145,7 +162,7 @@ export function openMenu(options: MenuOptions): void {
     ...options.entries.map(entryElement),
   );
   document.body.append(menu);
-  position(menu, options.at);
+  position(menu, options);
   current = { menu, options };
   document.addEventListener('keydown', onKeyDown, true);
   document.addEventListener('pointerdown', onPointerDown, true);

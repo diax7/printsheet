@@ -251,7 +251,10 @@ function buttonElement(spec: BarButton): HTMLButtonElement {
   return button;
 }
 
-/** Opens the button's menu, or closes it when it is already open (the button toggles). */
+/**
+ * Opens the button's menu, or closes it when it is already open (the button toggles). A bar that
+ * sits above the selection opens its menus upward, so they do not cover the design.
+ */
 function openFrom(button: HTMLButtonElement, spec: BarButton, keyboard: boolean): void {
   if (!spec.menu) return;
   if (isMenuOpenFrom(button)) {
@@ -264,6 +267,8 @@ function openFrom(button: HTMLButtonElement, spec: BarButton, keyboard: boolean)
     label,
     entries,
     at: button,
+    prefer:
+      button.closest<HTMLElement>('.action-bar')?.dataset['side'] === 'above' ? 'above' : 'below',
     returnFocus: button,
     focusFirst: keyboard,
     onClose: () => button.setAttribute('aria-expanded', 'false'),

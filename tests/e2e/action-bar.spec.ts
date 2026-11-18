@@ -107,9 +107,11 @@ test('the bar appears below a selected design, centred, without taking focus', a
   await expect(bar(page)).toBeHidden();
 });
 
-test('near the bottom of the view the bar flips above, clear of the size label', async ({
-  page,
-}) => {
+/**
+ * One design, scrolled so it ends 20 px above the bottom of the visible sheet, where the bar has
+ * no room below it. Returns the design's box on the page.
+ */
+async function designAtTheBottom(page: Page): Promise<Box> {
   await addImages(page, ['f-shape.png']);
   // At 100% the sheet is long enough on screen to put the design at the bottom of the view.
   await page.click('#zoom-value');
@@ -119,17 +121,36 @@ test('near the bottom of the view the bar flips above, clear of the size label',
   const scroller = page.locator('#scroller');
   const view = await scroller.boundingBox();
   if (!view) throw new Error('no scroller');
-  // Scroll so the design ends 20 px above the bottom of the visible sheet.
   const before = await screenBox(page, await only(page));
   const clientHeight = await scroller.evaluate((el) => el.clientHeight);
   const scrollTop = await scroller.evaluate((el) => el.scrollTop);
   await scrollSheet(page, { top: scrollTop + before.maxY - (view.y + clientHeight - 20) });
   const design = await screenBox(page, await only(page));
   expect(design.maxY).toBeCloseTo(view.y + clientHeight - 20, 0);
+  return design;
+}
+
+test('near the bottom of the view the bar flips above, clear of the size label', async ({
+  page,
+}) => {
+  const design = await designAtTheBottom(page);
   await expect
     .poll(async () => (await barBox(page)).y + (await barBox(page)).height)
     .toBeLessThanOrEqual(design.minY - 72 + 0.5);
   await expect(bar(page)).toHaveAttribute('data-side', 'above');
+});
+
+test('with the bar flipped above, More opens upward and leaves the design in sight', async ({
+  page,
+}) => {
+  const design = await designAtTheBottom(page);
+  await expect(bar(page)).toHaveAttribute('data-side', 'above');
+  await barButton(page, 'More').click();
+  const menu = await page.getByRole('menu').boundingBox();
+  if (!menu) throw new Error('no menu');
+  // The menu ends above the design: nothing of it covers the selection.
+  expect(menu.y + menu.height).toBeLessThanOrEqual(design.minY);
+  expect(menu.y + menu.height).toBeLessThanOrEqual((await barBox(page)).y);
 });
 
 test('the bar hides while dragging and when the design is scrolled out of view', async ({
