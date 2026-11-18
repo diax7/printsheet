@@ -26,7 +26,7 @@ them).
   once, lock, align and distribute.
 - **Arrange: the least film, found for you.** One click packs the designs (all of them, or the
   ones you selected) into the shortest sheet it can find. For about four seconds it tries
-  thousands of layouts, with different orders and quarter turns, and keeps the shortest; you see
+  hundreds of layouts, with different orders and quarter turns, and keeps the shortest; you see
   the best length so far and can stop at any time and keep it. It never mirrors a design, it
   leaves locked designs alone, and it never replaces a good layout with a longer one. Click it
   again to let it look further. One undo puts everything back.

@@ -184,6 +184,37 @@ packer output passes the check (property, random shapes); two L shapes nest shor
 rectangles; bands respected. E2E: two interlocking designs not flagged in Real shape where
 rectangles are; Arrange in Real shape gives a shorter sheet; stress 200 designs under 2 s.
 
+### As built (2026-11-18), and where it differs from the plan above
+
+The owner then asked for a smart Arrange in both spacing modes ("the most important feature"),
+so Phase 3 grew from "shape spacing" into "shape spacing and an Arrange that searches".
+
+- **Spike result (the owner's 3.03 m job, 23 designs, 5 mm gap):** see the report for the table.
+  Go: Real shape beats rectangles by far more than 5%.
+- **Arrange is a search** (`model/smart-arrange.ts`): simulated annealing over greedy placements
+  (order, turn pins for rectangles, spot rule for shapes), about 4 s, deterministic for a seed
+  and pass limit. A layout with no placement problem is only replaced by a shorter one.
+- **Turns are quarter turns**, not "0/90/180/270 or finer": 45° and 15° sets were measured on
+  the owner's job and never chosen, while costing most of the time budget. A design that fits a
+  sheet of a split job at no quarter turn is laid diagonally (15° steps).
+- **Default spacing:** new sheets use Real shapes (the owner's request supersedes his earlier
+  pick of rectangles); files without the key open with rectangles.
+- **Missing masks:** a design without a mask counts as all ink (its rectangle), in the check and
+  in the packer alike, instead of the whole pair falling back to rectangles. Same safety (never
+  misses), and the two cannot disagree.
+- **Agreement by construction:** `poseCells` snaps a footprint corner within 1e-6 cell of a grid
+  line onto it, and caches rasters by position within a cell, so the packer's output is
+  rasterised by the check as the very same bits. No re-check after each placement is needed; a
+  final check of the whole layout remains as a backstop (rectangle layout on failure).
+- **Rectangle short cut:** in Real shape a pair whose rectangles keep the gap is never measured
+  by ink, so rectangle-packed output (Add copies, new images) is never flagged for sitting off
+  the grid.
+- **Packer:** taken cells are stored grown by the gap; the scan runs on a 2, 4 or 8 mm copy of
+  the grid by design size (conservative), with a row-capacity filter, then slides the spot up
+  and left by single cells using only the shape's leading edge cells.
+- **Not built:** a pair-result cache (the per-sheet memo and the raster cache met the budgets),
+  and a per-placement re-check (see above).
+
 ## Review focus
 
 1. Old saves and project files open unchanged; layout and length switches are one undo; the
