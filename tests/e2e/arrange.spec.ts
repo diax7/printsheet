@@ -1,0 +1,150 @@
+/**
+ * Arrange and the Spacing setting, as a person uses them: the gap measured between real shapes
+ * or rectangles, the search with its progress dialog and Stop, and one undo step for it all.
+ */
+import { expect, test, type Page } from '@playwright/test';
+import {
+  addImages,
+  arrange,
+  collectErrors,
+  designs,
+  openApp,
+  selectInList,
+  state,
+  typeField,
+} from './helpers';
+import { corners, polygonDistance } from '@/model/geometry';
+
+let errors: string[] = [];
+test.beforeEach(async ({ page }) => {
+  errors = collectErrors(page);
+  await openApp(page);
+});
+test.afterEach(() => {
+  expect(errors).toEqual([]);
+});
+
+const meters = async (page: Page): Promise<number> =>
+  Number(await page.locator('#film-meters').textContent());
+
+/** Copies of the L (7.62 cm square, three quarters empty) on a sheet 10 cm wide. */
+async function ells(page: Page, count: number): Promise<void> {
+  await typeField(page, '#sheet-width', '10');
+  await addImages(page, ['ell.png']);
+  if (count > 1) {
+    await page.fill('#insp-copies', String(count - 1));
+    await page.getByRole('button', { name: 'Add copies' }).click();
+    await expect(page.locator('#design-count')).toHaveText(String(count));
+  }
+  await page.keyboard.press('Escape');
+}
+
+test('a new sheet measures the gap between real shapes, and remembers another choice', async ({
+  page,
+}) => {
+  await expect(page.locator('[data-spacing="shape"]')).toHaveAttribute('aria-checked', 'true');
+  expect((await state(page)).sheet.settings.spacing).toBe('shape');
+  await page.click('[data-spacing="box"]');
+  await expect(page.locator('[data-spacing="box"]')).toHaveAttribute('aria-checked', 'true');
+  expect((await state(page)).sheet.settings.spacing).toBe('box');
+  // The choice is one undo step on the sheet, and the default for the next new sheet.
+  await page.keyboard.press('Control+z');
+  expect((await state(page)).sheet.settings.spacing).toBe('shape');
+  await page.keyboard.press('Control+y');
+  await page.reload();
+  await page.waitForSelector('body[data-ready="true"]');
+  expect((await state(page)).sheet.settings.spacing).toBe('box');
+});
+
+test('Arrange nests real shapes into less film than rectangles need', async ({ page }) => {
+  await ells(page, 2);
+  await page.click('[data-spacing="box"]');
+  await arrange(page);
+  // Two 7.62 cm squares cannot share a 10 cm row: stacked with the 5 mm gap.
+  expect(await meters(page)).toBe(0.16);
+  await page.click('[data-spacing="shape"]');
+  await arrange(page);
+  expect(await meters(page)).toBeLessThan(0.13);
+  await expect(page.locator('.flag')).toHaveCount(0);
+  const [a, b] = await designs(page);
+  // The rectangles overlap; only the ink keeps the gap. Neither design was mirrored.
+  expect(polygonDistance(corners(a!), corners(b!))).toBe(0);
+  expect([a?.flipX, a?.flipY, b?.flipX, b?.flipY]).toEqual([false, false, false, false]);
+  // Measured between rectangles, the same layout is too close.
+  await page.click('[data-spacing="box"]');
+  await expect(page.locator('.flag')).toHaveCount(2);
+  await page.click('[data-spacing="shape"]');
+  await expect(page.locator('.flag')).toHaveCount(0);
+});
+
+test('Arrange is one undo step and never makes a good layout longer', async ({ page }) => {
+  await ells(page, 2);
+  const before = await designs(page);
+  await arrange(page);
+  const arranged = await designs(page);
+  expect(arranged).not.toEqual(before);
+  // Arranging the result again finds nothing shorter and moves nothing.
+  await arrange(page);
+  expect(await designs(page)).toEqual(arranged);
+  await page.keyboard.press('Control+z');
+  expect(await designs(page)).toEqual(before);
+});
+
+test('a long Arrange shows its progress, and Stop keeps the best layout so far', async ({
+  page,
+}) => {
+  await ells(page, 14);
+  await selectInList(page, 'ell');
+  await page.keyboard.press('Escape');
+  const before = await designs(page);
+  const film = await meters(page);
+  await page.click('#arrange');
+  const dialog = page.locator('#arrange-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog.locator('#arrange-status')).toContainText(/Tried \d+ layouts/);
+  await dialog.locator('#arrange-stop').click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('.toast', { hasText: 'Arranged' })).toHaveCount(1);
+  expect(await meters(page)).toBeLessThan(film);
+  await expect(page.locator('.flag')).toHaveCount(0);
+  await page.keyboard.press('Control+z');
+  expect(await designs(page)).toEqual(before);
+});
+
+test('a sheet restored after a reload gets its shapes back', async ({ page }) => {
+  await ells(page, 2);
+  await arrange(page);
+  const film = await meters(page);
+  expect(film).toBeLessThan(0.13);
+  await expect(page.locator('#save-status')).toHaveText('Saved in this browser');
+  await page.reload();
+  await expect(page.locator('#save-status')).toHaveText('Restored your last sheet');
+  // Masks are not saved: they are read again from the image, and until then the nested pair
+  // is measured by its rectangles.
+  await expect.poll(async () => (await state(page)).masks.length).toBe(1);
+  await expect(page.locator('.flag')).toHaveCount(0);
+  expect(await meters(page)).toBe(film);
+  await arrange(page);
+  expect(await meters(page)).toBeLessThanOrEqual(film);
+});
+
+test('Arrange selection moves only the selected designs', async ({ page }) => {
+  await ells(page, 4);
+  await page.keyboard.press('Control+a');
+  const all = await designs(page);
+  // Deselect the design at the top of the sheet (the last row: the list shows the front first)
+  // by Shift+clicking its row, then arrange the three below it.
+  await page
+    .locator('.design-item')
+    .last()
+    .click({ modifiers: ['Shift'] });
+  expect((await state(page)).selection).not.toContain(all[0]?.id);
+  expect((await state(page)).selection).toHaveLength(3);
+  const done = page.locator('.toast', { hasText: 'Arranged' });
+  await page.getByRole('button', { name: 'Arrange selection' }).click();
+  await expect(done).toHaveCount(1);
+  const after = await designs(page);
+  expect(after.find((d) => d.id === all[0]?.id)).toEqual(all[0]);
+  expect(after).not.toEqual(all);
+  await expect(page.locator('.flag')).toHaveCount(0);
+});

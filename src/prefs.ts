@@ -8,6 +8,7 @@ import {
   MIN_WIDTH_MM,
   type ExportOptions,
   type Preset,
+  type Spacing,
 } from '@/model/types';
 
 export type Background = 'transparent' | 'white' | 'black' | 'custom';
@@ -17,6 +18,8 @@ export interface Prefs {
   customColor: string;
   grid: boolean;
   allowRotate: boolean;
+  /** How new sheets measure the cutting gap: the user's last choice. */
+  spacing: Spacing;
   presets: Preset[];
   exportOptions: Omit<ExportOptions, 'fileName'>;
 }
@@ -28,6 +31,7 @@ export const DEFAULT_PREFS: Prefs = {
   customColor: '#e8d7c3',
   grid: false,
   allowRotate: true,
+  spacing: 'shape',
   presets: [],
   exportOptions: {
     format: 'pdf',
@@ -78,6 +82,7 @@ export function loadPrefs(): Prefs {
         : DEFAULT_PREFS.customColor,
     grid: r['grid'] === true,
     allowRotate: r['allowRotate'] !== false,
+    spacing: r['spacing'] === 'box' ? 'box' : DEFAULT_PREFS.spacing,
     presets: Array.isArray(r['presets'])
       ? r['presets'].filter(isPreset).map((p) => ({ ...p, builtIn: false }))
       : [],

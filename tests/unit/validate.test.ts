@@ -167,6 +167,12 @@ describe('validateSettings', () => {
     });
   });
 
+  it('gives a new sheet Real shape spacing, and a file from before it rectangles', () => {
+    expect(DEFAULT_SETTINGS.spacing).toBe('shape');
+    expect(validateSettings(old).spacing).toBe('box');
+    expect(validateSettings({ ...old, spacing: 'shape' }).spacing).toBe('shape');
+  });
+
   it('keeps valid split settings', () => {
     const v = { ...old, layout: 'split', pageLengthMm: 500, lastPage: 'full', spacing: 'shape' };
     expect(validateSettings(v)).toEqual(v);
