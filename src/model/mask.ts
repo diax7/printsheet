@@ -127,16 +127,3 @@ export function maskFromRgba(
 export function fullMask(): ShapeMask {
   return withSum({ cols: 1, rows: 1, cells: new Uint8Array([1]) });
 }
-
-/** True when the block of cells [c0, c1] × [r0, r1] (inclusive, inside the mask) has ink. */
-export function hasInk(mask: ShapeMask, c0: number, r0: number, c1: number, r1: number): boolean {
-  const stride = mask.cols + 1;
-  const s = mask.sum;
-  return (
-    (s[(r1 + 1) * stride + c1 + 1] as number) -
-      (s[r0 * stride + c1 + 1] as number) -
-      (s[(r1 + 1) * stride + c0] as number) +
-      (s[r0 * stride + c0] as number) >
-    0
-  );
-}

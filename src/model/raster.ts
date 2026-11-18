@@ -15,7 +15,7 @@
  * row instead of a loop over cells.
  */
 import { footprint } from '@/model/geometry';
-import { hasInk, type ShapeMask } from '@/model/mask';
+import type { ShapeMask } from '@/model/mask';
 import type { Design } from '@/model/types';
 
 /** Grid cell size in mm. Smaller is tighter and slower; the masks are about 1 mm themselves. */
@@ -199,9 +199,32 @@ function inverseOf(d: Design, mask: ShapeMask, cellMm: number): Inverse {
 }
 
 /**
+ * The steps i, from 0 to n - 1, at which `start + i * step` lies between `lo` and `hi`, as a
+ * first and last index (first past last when there are none).
+ */
+function stepsWithin(
+  start: number,
+  step: number,
+  lo: number,
+  hi: number,
+  n: number,
+): [number, number] {
+  if (Math.abs(step) < 1e-12) return start > lo && start < hi ? [0, n - 1] : [1, 0];
+  const a = (lo - start) / step;
+  const b = (hi - start) / step;
+  // One step of slack each way: the cells at the ends are tested exactly by the caller.
+  return [
+    Math.max(0, Math.floor(Math.min(a, b)) - 1),
+    Math.min(n - 1, Math.ceil(Math.max(a, b)) + 1),
+  ];
+}
+
+/**
  * The cells a design's ink can touch, for a design whose footprint starts `fracX`, `fracY` cells
  * (each from 0 up to 1) inside its top-left grid cell. Each grid cell's square is turned back
- * into the design's own axes; the mask cells under its bounding box are tested together.
+ * into the design's own axes; the mask cells under its bounding box are tested together with
+ * the summed-area table. Along a row of the grid the position in the mask moves by a fixed
+ * step, and only the stretch of the row that can fall on the mask is visited.
  */
 function rasterise(
   d: Design,
@@ -218,17 +241,33 @@ function rasterise(
     Math.max(1, Math.ceil(fracY + hCells - SNAP)),
   );
   const inv = inverseOf(d, mask, cellMm);
+  const { cols, rows, sum } = mask;
+  const stride = cols + 1;
+  const { halfU, halfV } = inv;
+  const px0 = (0.5 - fracX - wCells / 2) * cellMm;
+  const du = cellMm * inv.cos * inv.perMmU;
+  const dv = -cellMm * inv.sin * inv.perMmV;
   for (let j = 0; j < out.rows; j++) {
     const py = (j + 0.5 - fracY - hCells / 2) * cellMm;
-    for (let i = 0; i < out.cols; i++) {
-      const px = (i + 0.5 - fracX - wCells / 2) * cellMm;
-      const u = (px * inv.cos + py * inv.sin) * inv.perMmU + mask.cols / 2;
-      const v = (py * inv.cos - px * inv.sin) * inv.perMmV + mask.rows / 2;
-      const c0 = Math.max(0, Math.floor(u - inv.halfU + TOUCH));
-      const c1 = Math.min(mask.cols - 1, Math.ceil(u + inv.halfU - TOUCH) - 1);
-      const r0 = Math.max(0, Math.floor(v - inv.halfV + TOUCH));
-      const r1 = Math.min(mask.rows - 1, Math.ceil(v + inv.halfV - TOUCH) - 1);
-      if (c0 > c1 || r0 > r1 || !hasInk(mask, c0, r0, c1, r1)) continue;
+    const u0 = (px0 * inv.cos + py * inv.sin) * inv.perMmU + cols / 2;
+    const v0 = (py * inv.cos - px0 * inv.sin) * inv.perMmV + rows / 2;
+    const [uFirst, uLast] = stepsWithin(u0, du, -halfU, cols + halfU, out.cols);
+    const [vFirst, vLast] = stepsWithin(v0, dv, -halfV, rows + halfV, out.cols);
+    const last = Math.min(uLast, vLast);
+    for (let i = Math.max(uFirst, vFirst); i <= last; i++) {
+      const u = u0 + i * du;
+      const v = v0 + i * dv;
+      const c0 = Math.max(0, Math.floor(u - halfU + TOUCH));
+      const c1 = Math.min(cols - 1, Math.ceil(u + halfU - TOUCH) - 1);
+      const r0 = Math.max(0, Math.floor(v - halfV + TOUCH));
+      const r1 = Math.min(rows - 1, Math.ceil(v + halfV - TOUCH) - 1);
+      if (c0 > c1 || r0 > r1) continue;
+      const ink =
+        (sum[(r1 + 1) * stride + c1 + 1] as number) -
+        (sum[r0 * stride + c1 + 1] as number) -
+        (sum[(r1 + 1) * stride + c0] as number) +
+        (sum[r0 * stride + c0] as number);
+      if (ink === 0) continue;
       const at = j * out.stride + (i >> 5);
       out.bits[at] = (out.bits[at] as number) | (1 << (i & 31));
     }

@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { corners, polygonDistance } from '@/model/geometry';
-import {
-  buildMaskCells,
-  fullMask,
-  hasInk,
-  maskSize,
-  MASK_MAX_SIDE,
-  type ShapeMask,
-} from '@/model/mask';
+import { buildMaskCells, fullMask, maskSize, MASK_MAX_SIDE, type ShapeMask } from '@/model/mask';
 import {
   CELL_MM,
   gapInCells,
@@ -95,11 +88,11 @@ describe('masks', () => {
     expect([m.cells[0], m.cells[1], m.cells[2]]).toEqual([1, 1, 0]);
   });
 
-  it('answers block queries from the summed-area table', () => {
-    expect(hasInk(L_SHAPE, 1, 0, 3, 2)).toBe(false);
-    expect(hasInk(L_SHAPE, 0, 0, 0, 0)).toBe(true);
-    expect(hasInk(L_SHAPE, 1, 0, 3, 3)).toBe(true);
-    expect(hasInk(fullMask(), 0, 0, 0, 0)).toBe(true);
+  it('counts the ink above and left of every corner in its table', () => {
+    const { sum, cols } = L_SHAPE;
+    const at = (c: number, r: number): number => sum[r * (cols + 1) + c] as number;
+    expect([at(0, 0), at(1, 1), at(4, 3), at(1, 4), at(4, 4)]).toEqual([0, 1, 3, 4, 7]);
+    expect(fullMask().sum.at(-1)).toBe(1);
   });
 });
 

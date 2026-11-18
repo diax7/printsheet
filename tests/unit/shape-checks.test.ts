@@ -15,8 +15,8 @@ const closeIds = (s: Sheet, masks: typeof SHAPES | 'none' = SHAPES): string[] =>
 
 /** Two L shapes, the second turned half a turn and tucked into the first one's empty corner. */
 const nested = [
-  design('a', 'l', 60, 60),
-  design('b', 'l', 60, 60, { angleDeg: 180, xMm: 55, yMm: 5 }),
+  design('a', 'l', 60, 60, { yMm: 60 }),
+  design('b', 'l', 60, 60, { angleDeg: 180, xMm: 55, yMm: 35 }),
 ];
 
 describe('too close with Real shape spacing', () => {
@@ -26,16 +26,27 @@ describe('too close with Real shape spacing', () => {
   });
 
   it('still flags ink that is closer than the gap', () => {
-    const close = [nested[0], { ...nested[1], xMm: 40, yMm: 40 }] as typeof nested;
+    const close = [nested[0], { ...nested[1], xMm: 40, yMm: 70 }] as typeof nested;
     const issues = findIssues(sheetOf(close), NO_ASSETS, SHAPES);
     expect(issues.get('a')).toEqual([{ kind: 'too-close', otherId: 'b' }]);
     expect(issues.get('b')).toEqual([{ kind: 'too-close', otherId: 'a' }]);
   });
 
-  it('falls back to rectangles for a pair until both masks are there', () => {
-    const oneMask = new Map([['l', SHAPES.get('l')]]) as typeof SHAPES;
-    const pair = [nested[0], { ...nested[1], assetId: 'not-loaded' }] as typeof nested;
-    expect(closeIds(sheetOf(pair), oneMask)).toEqual(['a', 'b']);
+  it('counts a design without a mask as its whole rectangle', () => {
+    // A small design in the middle of a ring: fine, until the ring's mask is missing.
+    const pair = [
+      design('ring', 'ring', 100, 100),
+      design('dot', 'l', 30, 30, { xMm: 50, yMm: 50 }),
+    ];
+    expect(closeIds(sheetOf(pair))).toEqual([]);
+    const noRing = new Map([['l', SHAPES.get('l')]]) as typeof SHAPES;
+    expect(closeIds(sheetOf(pair), noRing)).toEqual(['dot', 'ring']);
+    // The other way round the ring still has its hole, but the dot fills its rectangle: with
+    // 20 mm of ring and a 30 mm dot in a 60 mm hole, 15 mm of room is left either way.
+    const noDot = new Map([['ring', SHAPES.get('ring')]]) as typeof SHAPES;
+    expect(closeIds(sheetOf(pair), noDot)).toEqual([]);
+    expect(closeIds(sheetOf(pair, { gapMm: 16 }), noDot)).toEqual(['dot', 'ring']);
+    // No masks at all (they are still being read): plain rectangles.
     expect(closeIds(sheetOf(nested), 'none')).toEqual(['a', 'b']);
   });
 

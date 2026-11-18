@@ -8,7 +8,7 @@ import {
   sheetLengthMm,
   contentLengthMm,
 } from '@/model/geometry';
-import type { ShapeMask } from '@/model/mask';
+import { fullMask, type ShapeMask } from '@/model/mask';
 import { offSheetReason, onDifferentPages, type OffSheetReason } from '@/model/pages';
 import { inkTooClose, poseCells, type Posed } from '@/model/raster';
 import {
@@ -66,7 +66,7 @@ const remembered = new WeakMap<
  *   sheet: The sheet to check.
  *   assets: The images, for the sharpness and transparency checks.
  *   masks: Ink masks by asset id. With Real shape spacing the "too close" check measures
- *     between ink outlines for pairs that both have a mask, and between rectangles otherwise.
+ *     between ink outlines; a design whose mask is missing counts as its whole rectangle.
  */
 export function findIssues(
   sheet: Sheet,
@@ -127,21 +127,20 @@ interface Swept {
   box: Box;
   poly: Point[];
   /** The design's ink cells, worked out the first time a pair needs them. */
-  pose?: Posed | null;
+  pose?: Posed;
 }
+
+/** Stands in for a mask that is not there yet: all ink, so the design counts as its rectangle. */
+const ALL_INK = fullMask();
 
 /**
  * True when the ink of two designs may be closer than the gap. Their rectangles are already
  * known to be: ink never leaves its rectangle, so rectangles a gap apart need no second look.
- * A design without a mask yet counts as all ink.
+ * A design without a mask yet counts as all ink, exactly as the shape packer places it.
  */
 function inkCloser(p: Swept, q: Swept, gapMm: number, masks: Masks): boolean {
-  for (const item of [p, q]) {
-    if (item.pose !== undefined) continue;
-    const mask = masks.get(item.d.assetId);
-    item.pose = mask ? poseCells(item.d, mask) : null;
-  }
-  if (!p.pose || !q.pose) return true;
+  p.pose ??= poseCells(p.d, masks.get(p.d.assetId) ?? ALL_INK);
+  q.pose ??= poseCells(q.d, masks.get(q.d.assetId) ?? ALL_INK);
   return inkTooClose(p.pose, q.pose, gapMm);
 }
 
