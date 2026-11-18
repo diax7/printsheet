@@ -17,7 +17,6 @@ import {
   ActiveSelection,
   Canvas,
   FabricImage,
-  Intersection,
   Point,
   util,
   type FabricObject,
@@ -30,7 +29,8 @@ import { normalizeAngle, updateDesigns } from '@/model/ops';
 import { formatCm } from '@/model/units';
 import type { Design, Sheet } from '@/model/types';
 import { moveLeavingCopies } from '@/editor/actions';
-import type { Rect } from '@/editor/bar-placement';
+import { drawStayingCopies, mountAltDrag } from '@/editor/alt-drag';
+import { designAt, screenBoxOf, type ScreenBox } from '@/editor/canvas-geometry';
 import { loadPreview, readyPreview } from '@/image/previews';
 import type { Store } from '@/store/store';
 import type { Prefs } from '@/prefs';
@@ -45,14 +45,6 @@ const ACCENT = '#0086b3';
 
 interface DesignObject extends FabricImage {
   designId?: string;
-}
-
-/** Where a selection is on the page, in client pixels. */
-export interface ScreenBox {
-  /** The designs' own box. */
-  box: Rect;
-  /** The box grown to take in the visible handles (the rotate handle can stick out). */
-  reach: Rect;
 }
 
 /** Space + drag panning: off, waiting for the mouse (grab cursor), or panning. */
@@ -111,51 +103,6 @@ function sceneBox(obj: FabricObject): Box {
     maxX: Math.max(...pts.map((p) => p.x)),
     maxY: Math.max(...pts.map((p) => p.y)),
   };
-}
-
-function bounds(points: ReadonlyArray<{ x: number; y: number }>): Rect {
-  const xs = points.map((p) => p.x);
-  const ys = points.map((p) => p.y);
-  return {
-    left: Math.min(...xs),
-    top: Math.min(...ys),
-    right: Math.max(...xs),
-    bottom: Math.max(...ys),
-  };
-}
-
-/** The box grown by the object's visible handles (Fabric gives them relative to the canvas). */
-function withHandles(box: Rect, obj: FabricObject, offset: { x: number; y: number }): Rect {
-  const radius = obj.cornerSize / 2;
-  const reach = { ...box };
-  for (const [key, c] of Object.entries(obj.oCoords)) {
-    if (!obj.isControlVisible(key)) continue;
-    reach.left = Math.min(reach.left, offset.x + c.x - radius);
-    reach.top = Math.min(reach.top, offset.y + c.y - radius);
-    reach.right = Math.max(reach.right, offset.x + c.x + radius);
-    reach.bottom = Math.max(reach.bottom, offset.y + c.y + radius);
-  }
-  return reach;
-}
-
-/** Draws designs at their stored place: the copies an Alt + drag leaves behind, while it runs. */
-function drawStayingCopies(
-  ctx: CanvasRenderingContext2D,
-  v: TMat2D,
-  retina: number,
-  items: ReadonlyArray<{ d: Design; image: CanvasImageSource }>,
-): void {
-  ctx.save();
-  ctx.setTransform(retina * v[0], 0, 0, retina * v[3], retina * v[4], retina * v[5]);
-  for (const { d, image } of items) {
-    ctx.save();
-    ctx.translate(d.xMm, d.yMm);
-    ctx.rotate((d.angleDeg * Math.PI) / 180);
-    ctx.scale(d.flipX ? -1 : 1, d.flipY ? -1 : 1);
-    ctx.drawImage(image, -d.widthMm / 2, -d.heightMm / 2, d.widthMm, d.heightMm);
-    ctx.restore();
-  }
-  ctx.restore();
 }
 
 /** A hatched red square shown where an image could not be drawn on screen. */
@@ -219,9 +166,7 @@ export function mountCanvas(
   const renderListeners: Array<() => void> = [];
   const gestureListeners: Array<(active: boolean) => void> = [];
   let gestureActive = false;
-  // Alt was held when a drag of the selection started: copies stay behind. Decided at the start,
-  // like Canva and Figma, so letting go of Alt mid-drag does not change the outcome.
-  let leaveCopies = false;
+  const altDrag = mountAltDrag(canvas);
 
   const scale = (): number => zoom * PX_PER_MM;
 
@@ -500,16 +445,13 @@ export function mountCanvas(
     // Read the result now, commit just after Fabric is done. Events we caused are ignored.
     if (syncing) return;
     const patches = gesturePatches();
-    const copy = leaveCopies;
+    const copy = altDrag.leaving();
     if (patches?.size)
       queueMicrotask(() =>
         copy
           ? moveLeavingCopies(store, patches)
           : store.commit(updateDesigns(store.get().sheet, patches)),
       );
-  });
-  canvas.on('before:transform', ({ e, transform }) => {
-    leaveCopies = transform.action === 'drag' && e.altKey;
   });
   const setGesture = (active: boolean): void => {
     if (gestureActive === active) return;
@@ -519,7 +461,6 @@ export function mountCanvas(
   for (const name of ['object:moving', 'object:scaling', 'object:rotating'] as const)
     canvas.on(name, () => setGesture(true));
   canvas.on('mouse:up', () => {
-    leaveCopies = false;
     setGesture(false);
     if (guides.length) {
       guides = [];
@@ -636,7 +577,7 @@ export function mountCanvas(
 
   canvas.on('before:render', ({ ctx }) => {
     drawBackground(ctx);
-    if (leaveCopies && gestureActive) drawCopiesLeftBehind(ctx);
+    if (altDrag.leaving() && gestureActive) drawCopiesLeftBehind(ctx);
   });
   canvas.on('after:render', ({ ctx }) => {
     drawOverlay(ctx);
@@ -730,34 +671,8 @@ export function mountCanvas(
     onZoomChange: (fn) => zoomListeners.push(fn),
     onViewChange: (fn) => viewListeners.push(fn),
     transform: () => canvas.viewportTransform,
-    screenBox(ids) {
-      const chosen = store.get().sheet.designs.filter((d) => ids.includes(d.id));
-      if (chosen.length === 0) return null;
-      const v = canvas.viewportTransform;
-      const rect = canvasEl.getBoundingClientRect();
-      const box = bounds(
-        chosen
-          .flatMap(corners)
-          .map((p) => ({ x: rect.left + p.x * v[0] + v[4], y: rect.top + p.y * v[3] + v[5] })),
-      );
-      const active = canvas.getActiveObject();
-      if (!active?.hasControls || !sameSet(activeIds(), ids)) return { box, reach: box };
-      return { box, reach: withHandles(box, active, { x: rect.left, y: rect.top }) };
-    },
-    targetAt(clientX, clientY) {
-      const v = canvas.viewportTransform;
-      const rect = canvasEl.getBoundingClientRect();
-      const point = new Point(
-        (clientX - rect.left - v[4]) / v[0],
-        (clientY - rect.top - v[5]) / v[3],
-      );
-      const inside = (d: Design): boolean =>
-        Intersection.isPointInPolygon(
-          point,
-          corners(d).map((c) => new Point(c.x, c.y)),
-        );
-      return store.get().sheet.designs.findLast(inside)?.id ?? null;
-    },
+    screenBox: (ids) => screenBoxOf(canvas, canvasEl, store, ids),
+    targetAt: (clientX, clientY) => designAt(canvas, canvasEl, store, { x: clientX, y: clientY }),
     panBy(dx, dy) {
       scroller.scrollLeft += dx;
       scroller.scrollTop += dy;
