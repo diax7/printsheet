@@ -211,12 +211,10 @@ so Phase 3 grew from "shape spacing" into "shape spacing and an Arrange that sea
 - **Turns are quarter turns**, not "0/90/180/270 or finer": 45° and 15° sets were measured on
   the owner's job and never chosen, while costing most of the time budget. A design that fits a
   sheet of a split job at no quarter turn is laid diagonally (15° steps).
-- **Default spacing:** new sheets use Real shapes (the owner's request supersedes his earlier
-  pick of rectangles). The live app has written `spacing: 'box'` into every save since Phase 1
-  with no way to choose, so a saved sheet or project that says rectangles is switched to real
-  shapes on opening for as long as the user has never used the control in this browser
-  (`adopted` in `main.ts`); after a choice, saves open as saved. Without this the owner's own
-  sheet would open in Rectangles, where no layout can match his hand layout.
+- **Default spacing:** Rectangles for new sheets, and saved sheets open exactly as saved. The
+  agent first built Real shapes as the default with a rule switching old saves to it; shown the
+  measured results (Real shapes 2.91 m, Rectangles 3.39 m on his job), the owner chose
+  Rectangles as the default (2026-11-18), so that rule was removed. Real shapes is one click.
 - **Large jobs:** the shape search starts with one placement at each design's own angle, so
   hundreds of mixed designs still get a nested layout. Measured on a busy machine: 200 mixed
   designs get about eight shape layouts in 4 s; 400 get one, just in time. Past that the

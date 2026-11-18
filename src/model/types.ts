@@ -114,7 +114,7 @@ export const DEFAULT_SETTINGS: Settings = {
   layout: 'single',
   pageLengthMm: 1000,
   lastPage: 'trim',
-  spacing: 'shape',
+  spacing: 'box',
 };
 
 export const BUILT_IN_PRESETS: readonly Preset[] = [

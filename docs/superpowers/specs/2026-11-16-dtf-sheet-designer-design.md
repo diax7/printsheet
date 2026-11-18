@@ -51,9 +51,9 @@ no pricing.
     reference), as one undoable step; designs that end up across a split are flagged, with a
     one-click "Move onto a sheet". The 40 mm gap between sheets in the editor is part of the
     saved file format. Up to 50 sheets.
-4b. **Spacing** (amended v4, default changed v5): the cutting gap is measured between **Real
-    shapes** (default for new sheets since v5, the owner's request of 2026-11-18) or between
-    **Rectangles**. Real shapes measures the gap between the designs' ink outlines instead of
+4b. **Spacing** (amended v4 and v5): the cutting gap is measured between **Rectangles**
+    (default, the owner's choice of 2026-11-18, confirmed after the Arrange results) or between
+    **Real shapes**. Real shapes measures the gap between the designs' ink outlines instead of
     their rectangles, so Arrange can nest designs into each other's empty corners; the "too
     close" check measures the same way, with the same code. Outlines are conservative (never
     smaller than the ink: a 1 mm grid, every cell any visible pixel touches), so a pair that is

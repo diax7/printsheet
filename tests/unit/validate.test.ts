@@ -167,8 +167,8 @@ describe('validateSettings', () => {
     });
   });
 
-  it('gives a new sheet Real shape spacing, and a file from before it rectangles', () => {
-    expect(DEFAULT_SETTINGS.spacing).toBe('shape');
+  it('gives a new sheet rectangle spacing, the owner choice, and keeps a saved choice', () => {
+    expect(DEFAULT_SETTINGS.spacing).toBe('box');
     expect(validateSettings(old).spacing).toBe('box');
     expect(validateSettings({ ...old, spacing: 'shape' }).spacing).toBe('shape');
   });

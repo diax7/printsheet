@@ -30,12 +30,12 @@ them).
   the best length so far and can stop at any time and keep it. It never mirrors a design, it
   leaves locked designs alone, and it never replaces a good layout with a longer one. Click it
   again to let it look further. One undo puts everything back.
-- **The cutting gap, between real shapes.** By default the gap is kept between the designs
-  themselves, not the rectangles around them, so Arrange fits one design into the empty corner
-  of another, as you would by hand. Any visible pixel counts as part of the design, however
-  faint, and the outline is measured on a 1 mm grid that never errs on the tight side. Prefer
-  the old way? Set **Gap measured between** to **Rectangles** in the sheet settings; the app
-  remembers it. (Sheets saved before this choice existed open with real shapes until you choose.)
+- **The cutting gap, between rectangles or real shapes.** By default the gap is kept between
+  the rectangles around the designs. Set **Gap measured between** to **Real shapes** in the sheet
+  settings and the gap is kept between the designs themselves instead, so Arrange fits one design
+  into the empty corner of another, as you would by hand, and uses much less film. Any visible
+  pixel counts as part of the design, however faint, and the outline is measured on a 1 mm grid
+  that never errs on the tight side. The app remembers your choice for new sheets.
 - **Warnings that protect the print:**
   - sharpness: green at 300 DPI or more, amber from 150 to 299, red below 150;
   - an image with no transparent background (it would print as a solid rectangle);

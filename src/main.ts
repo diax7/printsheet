@@ -49,19 +49,8 @@ function setPrefs(next: Prefs): void {
   renderAll();
 }
 
-/** A new sheet measures the cutting gap the way the user last chose (real shapes at first). */
+/** A new sheet measures the cutting gap the way the user last chose (rectangles at first). */
 const newSheetSpacing = (): Spacing => prefs.spacing ?? DEFAULT_SETTINGS.spacing;
-
-/**
- * A sheet coming from a save or a project file. Until this release every sheet was saved as
- * "rectangles" without anyone choosing it, because there was no choice to make. So as long as
- * the user has never picked a spacing in this browser, such a sheet is measured between real
- * shapes, the default; once they have picked one, saved sheets open exactly as saved.
- */
-function adopted(sheet: Sheet): Sheet {
-  if (prefs.spacing !== null || sheet.settings.spacing === 'shape') return sheet;
-  return { ...sheet, settings: { ...sheet.settings, spacing: 'shape' } };
-}
 
 const store = createStore(emptySheet({ ...DEFAULT_SETTINGS, spacing: newSheetSpacing() }));
 const maskLoader = createMaskLoader(store);
@@ -361,7 +350,7 @@ async function openProject(file: Blob): Promise<void> {
     await Promise.all([...assets.values()].map((a) => loadPreview(a)));
     autosave.pause(false);
     evictPreviews(new Set(assets.keys()));
-    store.load(adopted(sheet), assets);
+    store.load(sheet, assets);
     toast('Project opened.');
     if (dropped) toast(droppedMessage(dropped, 'opened'), 'error');
   } catch (error) {
@@ -649,10 +638,10 @@ async function start(): Promise<void> {
       await Promise.all(
         [...saved.assets.values()].map((a) => loadPreview(a).catch(() => undefined)),
       );
-      store.load(adopted(saved.sheet), saved.assets);
+      store.load(saved.sheet, saved.assets);
       saveStatus.textContent = 'Restored your last sheet';
     } else if (saved) {
-      store.load(adopted(emptySheet(saved.sheet.settings)), new Map());
+      store.load(emptySheet(saved.sheet.settings), new Map());
     }
     if (saved?.dropped) toast(droppedMessage(saved.dropped, 'restored'), 'error');
   } catch (error) {
