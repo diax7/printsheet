@@ -5,6 +5,7 @@
  */
 import { startArrange } from '@/arrange/client';
 import type { MaskLoader } from '@/image/masks';
+import { findIssues } from '@/model/checks';
 import { filmLengthMm } from '@/model/pages';
 import { DEFAULT_BUDGET_MS } from '@/model/smart-arrange';
 import type { Design, Sheet } from '@/model/types';
@@ -57,6 +58,38 @@ function buildDialog(): Progress {
   return { dialog, status, bar, stop };
 }
 
+/**
+ * What Stop and Escape do. Before the worker starts (while the shapes are still being read)
+ * there is no job to stop yet, so they only mark the run as stopped.
+ */
+interface Control {
+  stop: (() => void) | null;
+  stoppedEarly: boolean;
+}
+
+/** Problems that would spoil the print, counted on the designs Arrange moved. */
+const SERIOUS = new Set(['too-close', 'outside', 'off-sheet']);
+
+function seriousCount(sheet: Sheet, ids: ReadonlySet<string>, store: Store): number {
+  const { assets, masks } = store.get();
+  let count = 0;
+  for (const [id, list] of findIssues(sheet, assets, masks)) {
+    if (ids.has(id)) count += list.filter((i) => SERIOUS.has(i.kind)).length;
+  }
+  return count;
+}
+
+/**
+ * True when the arranged sheet has more placement problems on the moved designs than the sheet
+ * had before. The worker checks a finished search itself, but a result taken with Stop is the
+ * best layout so far, never checked; this guards it on the main thread (one memoised check).
+ */
+function introducesProblems(sent: Sheet, next: Sheet, store: Store): boolean {
+  const moved = new Set(next.designs.filter((d, i) => d !== sent.designs[i]).map((d) => d.id));
+  if (moved.size === 0) return false;
+  return seriousCount(next, moved, store) > seriousCount(sent, moved, store);
+}
+
 const samePlace = (a: Design, b: Design): boolean =>
   a.xMm === b.xMm && a.yMm === b.yMm && a.angleDeg === b.angleDeg;
 
@@ -99,6 +132,20 @@ function report(sent: Sheet, next: Sheet): void {
   }
 }
 
+/** Stop and Escape work from the moment the dialog exists, also while shapes are read. */
+function listen(ui: Progress, control: Control): void {
+  const stop = (): void => {
+    if (control.stop) control.stop();
+    else control.stoppedEarly = true;
+  };
+  ui.stop.addEventListener('click', stop, { once: true });
+  ui.dialog.addEventListener('cancel', (event) => {
+    // Escape would close the dialog and leave the run going unseen; here it means Stop.
+    event.preventDefault();
+    stop();
+  });
+}
+
 export function mountArrange(deps: ArrangeDeps): ArrangeRunner {
   const { store } = deps;
   let running = false;
@@ -107,12 +154,14 @@ export function mountArrange(deps: ArrangeDeps): ArrangeRunner {
     sent: Sheet,
     ids: readonly string[] | 'all',
     ui: Progress,
-  ): Promise<Sheet | null> {
+    control: Control,
+  ): Promise<Sheet | null | 'stopped'> {
     const shape = sent.settings.spacing === 'shape';
     if (shape) {
       ui.status.textContent = 'Reading the shapes of the designs…';
       await deps.masks.ready();
     }
+    if (control.stoppedEarly) return 'stopped';
     const used = new Set(sent.designs.map((d) => d.assetId));
     const masks = shape ? [...store.get().masks].filter(([id]) => used.has(id)) : [];
     const startedAt = performance.now();
@@ -130,33 +179,47 @@ export function mountArrange(deps: ArrangeDeps): ArrangeRunner {
         ui.bar.value = Math.min(1, (performance.now() - startedAt) / DEFAULT_BUDGET_MS);
       },
     );
-    ui.stop.addEventListener('click', job.stop, { once: true });
-    // Escape closes a dialog; here it means Stop.
-    ui.dialog.addEventListener('cancel', job.stop, { once: true });
+    control.stop = job.stop;
     ui.status.textContent = 'Trying layouts…';
     return job.result;
   }
 
+  /** Applies a finished search, or says why nothing moved. */
+  function apply(sent: Sheet, arranged: Sheet | null | 'stopped'): void {
+    if (store.get().sheet !== sent) {
+      toast('The sheet changed while Arrange was working, so nothing was moved.', 'error');
+      return;
+    }
+    if (arranged === 'stopped') {
+      toast('Arrange stopped, so nothing was moved.');
+      return;
+    }
+    if (!arranged) {
+      toast(`Arranged. No shorter layout was found: the film stays ${metres(filmLengthMm(sent))}.`);
+      return;
+    }
+    const next = merged(sent, arranged);
+    if (introducesProblems(sent, next, store)) {
+      toast('Arrange stopped before a safe layout was ready, so nothing was moved.', 'error');
+      return;
+    }
+    store.commit(next);
+    report(sent, next);
+  }
+
   async function run(ids: readonly string[] | 'all'): Promise<void> {
-    if (running) return;
+    if (running) {
+      toast('Arrange is already running.');
+      return;
+    }
     running = true;
     const sent = store.get().sheet;
     const ui = buildDialog();
+    const control: Control = { stop: null, stoppedEarly: false };
+    listen(ui, control);
     const opening = window.setTimeout(() => ui.dialog.showModal(), DIALOG_AFTER_MS);
     try {
-      const arranged = await search(sent, ids, ui);
-      if (store.get().sheet !== sent) {
-        toast('The sheet changed while Arrange was working, so nothing was moved.', 'error');
-        return;
-      }
-      if (!arranged) {
-        const film = metres(filmLengthMm(sent));
-        toast(`Arranged. No shorter layout was found: the film stays ${film}.`);
-        return;
-      }
-      const next = merged(sent, arranged);
-      store.commit(next);
-      report(sent, next);
+      apply(sent, await search(sent, ids, ui, control));
     } catch (error) {
       toast(error instanceof Error ? error.message : String(error), 'error');
     } finally {

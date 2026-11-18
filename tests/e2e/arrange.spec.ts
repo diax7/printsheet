@@ -27,9 +27,13 @@ test.afterEach(() => {
 const meters = async (page: Page): Promise<number> =>
   Number(await page.locator('#film-meters').textContent());
 
-/** Copies of the L (7.62 cm square, three quarters empty) on a sheet 10 cm wide. */
+/**
+ * Copies of the L (7.62 cm square, three quarters empty) on a sheet 10 cm wide, with the gap
+ * measured between real shapes, so the Ls can nest (rectangles are the default).
+ */
 async function ells(page: Page, count: number): Promise<void> {
   await typeField(page, '#sheet-width', '10');
+  await page.click('[data-spacing="shape"]');
   await addImages(page, ['ell.png']);
   if (count > 1) {
     await page.fill('#insp-copies', String(count - 1));
@@ -39,28 +43,28 @@ async function ells(page: Page, count: number): Promise<void> {
   await page.keyboard.press('Escape');
 }
 
-test('a new sheet measures the gap between real shapes, and remembers another choice', async ({
+test('a new sheet measures the gap between rectangles, and remembers another choice', async ({
   page,
 }) => {
-  await expect(page.locator('[data-spacing="shape"]')).toHaveAttribute('aria-checked', 'true');
-  expect((await state(page)).sheet.settings.spacing).toBe('shape');
-  await page.click('[data-spacing="box"]');
   await expect(page.locator('[data-spacing="box"]')).toHaveAttribute('aria-checked', 'true');
   expect((await state(page)).sheet.settings.spacing).toBe('box');
+  await page.click('[data-spacing="shape"]');
+  await expect(page.locator('[data-spacing="shape"]')).toHaveAttribute('aria-checked', 'true');
+  expect((await state(page)).sheet.settings.spacing).toBe('shape');
   // The choice is one undo step on the sheet, and the default for the next new sheet.
   await page.keyboard.press('Control+z');
-  expect((await state(page)).sheet.settings.spacing).toBe('shape');
+  expect((await state(page)).sheet.settings.spacing).toBe('box');
   await page.keyboard.press('Control+y');
   await page.reload();
   await page.waitForSelector('body[data-ready="true"]');
-  expect((await state(page)).sheet.settings.spacing).toBe('box');
+  expect((await state(page)).sheet.settings.spacing).toBe('shape');
 });
 
-test('a sheet saved before there was a choice opens with real shapes, until Rectangles is chosen', async ({
+test('a sheet saved before there was a choice opens exactly as saved, with rectangles', async ({
   page,
 }) => {
-  await ells(page, 2);
-  await page.click('[data-spacing="box"]');
+  // A new sheet saves with rectangles, the default, without the user choosing anything.
+  await addImages(page, ['ell.png']);
   await expect(page.locator('#save-status')).toHaveText('Saved in this browser');
   // As the app before this choice left things: a sheet saved as rectangles, and no choice made.
   await page.evaluate(() => {
@@ -71,14 +75,8 @@ test('a sheet saved before there was a choice opens with real shapes, until Rect
   });
   await page.reload();
   await expect(page.locator('#save-status')).toHaveText('Restored your last sheet');
-  expect((await state(page)).sheet.settings.spacing).toBe('shape');
-  await expect(page.locator('[data-spacing="shape"]')).toHaveAttribute('aria-checked', 'true');
-  // Once Rectangles is chosen, a saved sheet opens exactly as saved.
-  await page.click('[data-spacing="box"]');
-  await expect(page.locator('#save-status')).toHaveText('Saved in this browser');
-  await page.reload();
-  await expect(page.locator('#save-status')).toHaveText('Restored your last sheet');
   expect((await state(page)).sheet.settings.spacing).toBe('box');
+  await expect(page.locator('[data-spacing="box"]')).toHaveAttribute('aria-checked', 'true');
 });
 
 test('Arrange says why when it has to make a sheet longer', async ({ page }) => {
@@ -142,6 +140,13 @@ test('a long Arrange shows its progress, and Stop keeps the best layout so far',
   const dialog = page.locator('#arrange-dialog');
   await expect(dialog).toBeVisible();
   await expect(dialog.locator('#arrange-status')).toContainText(/Tried \d+ layouts/);
+  // Stop once a shorter layout exists; before that, Stop rightly keeps the sheet as it was.
+  await expect
+    .poll(async () => {
+      const text = (await dialog.locator('#arrange-status').textContent()) ?? '';
+      return Number(/Shortest so far: ([\d.]+) m/.exec(text)?.[1] ?? Infinity);
+    })
+    .toBeLessThan(film);
   await dialog.locator('#arrange-stop').click();
   await expect(dialog).toBeHidden();
   await expect(page.locator('.toast', { hasText: 'Arranged' })).toHaveCount(1);
@@ -202,4 +207,28 @@ test('Arrange selection moves only the selected designs', async ({ page }) => {
   expect(after.find((d) => d.id === all[0]?.id)).toEqual(all[0]);
   expect(after).not.toEqual(all);
   await expect(page.locator('.flag')).toHaveCount(0);
+});
+
+test('a second Arrange click while one runs says so instead of doing nothing', async ({ page }) => {
+  await ells(page, 14);
+  // Two clicks in a row, before the progress dialog (after 300 ms) covers the button.
+  await page.evaluate(() => {
+    const button = document.getElementById('arrange') as HTMLButtonElement;
+    button.click();
+    button.click();
+  });
+  await expect(page.locator('.toast', { hasText: 'Arrange is already running.' })).toBeVisible();
+  await page.locator('#arrange-stop').click();
+  await expect(page.locator('#arrange-dialog')).toBeHidden();
+});
+
+test('Escape stops Arrange and keeps the best layout so far', async ({ page }) => {
+  await ells(page, 14);
+  const before = await meters(page);
+  await page.click('#arrange');
+  await expect(page.locator('#arrange-dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#arrange-dialog')).toBeHidden();
+  await expect(page.locator('.toast', { hasText: /Arrange|Arranged/ }).first()).toBeVisible();
+  expect(await meters(page)).toBeLessThanOrEqual(before);
 });

@@ -285,7 +285,7 @@ function splitCell(value: number): { whole: number; frac: number } {
 }
 
 /** Most rasters kept per mask; dragging a design makes a new one at every position. */
-const CACHE_LIMIT = 4000;
+const CACHE_LIMIT = 256;
 const cache = new WeakMap<ShapeMask, Map<string, Raster>>();
 const grown = new WeakMap<Raster, { gapCells: number; raster: Raster; margin: number }>();
 
