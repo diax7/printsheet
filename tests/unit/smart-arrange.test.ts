@@ -7,7 +7,7 @@ import { fullMask } from '@/model/mask';
 import { QUARTER_TURNS, shapeDecoder } from '@/model/shape-search';
 import { smartArrange, type SmartArrangeOptions } from '@/model/smart-arrange';
 import type { Design, Sheet } from '@/model/types';
-import { design, L_SHAPE, rng, SHAPES, sheetOf } from './shapes';
+import { design, L_SHAPE, maskOf, rng, SHAPES, sheetOf } from './shapes';
 
 /** A search that never looks at the clock: the same passes on every machine. */
 const steady = (
@@ -124,6 +124,17 @@ describe('Arrange with Real shape spacing', () => {
     // The rectangles overlap: that is the whole point.
     const [a, b] = shapes.designs as [Design, Design];
     expect(polygonDistance(corners(a), corners(b))).toBe(0);
+  });
+
+  it('finds a nest with only a millimetre to spare', () => {
+    // Two Ls 76.2 mm square with arms a fifth thick, on a sheet 100 mm wide: the second fits
+    // beside the first one's upright only between 22 and 23.8 mm from the left edge.
+    const ell = maskOf('#....', '#....', '#....', '#....', '#####');
+    const designs = [design('a', 'e', 76.2, 76.2), design('b', 'e', 76.2, 76.2)];
+    const before = sheetOf(designs, { sheetWidthMm: 100 });
+    const after = smartArrange(before, 'all', steady(100, { masks: new Map([['e', ell]]) }));
+    expect(filmLengthMm(after)).toBeLessThan(130);
+    expect(findIssues(after, new Map(), new Map([['e', ell]])).size).toBe(0);
   });
 
   it('never trips the too-close check, whatever the shapes (property)', () => {

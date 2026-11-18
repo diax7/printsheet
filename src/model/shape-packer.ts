@@ -18,7 +18,7 @@ import type { Band } from '@/model/pages';
 import { emptyRaster, grownPose, orRow, rowsMeet, type Posed, type Raster } from '@/model/raster';
 
 /** Coarse grids, as fine cells per coarse cell. Each must divide 32. */
-const FACTORS = [4, 8] as const;
+const FACTORS = [2, 4, 8] as const;
 /** A shape uses the coarsest grid on which its short side is still this many cells. */
 const MIN_COARSE_SIDE = 24;
 const SNAP = 1e-6;
@@ -37,6 +37,15 @@ function popcount(v: number): number {
   let x = v - ((v >>> 1) & 0x55555555);
   x = (x & 0x33333333) + ((x >>> 2) & 0x33333333);
   return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24;
+}
+
+/** One bit per pair of bits of a word, set when the pair has a set bit: 16 bits. */
+function blocksOf2(v: number): number {
+  let m = (v | (v >>> 1)) & 0x55555555;
+  m = (m | (m >>> 1)) & 0x33333333;
+  m = (m | (m >>> 2)) & 0x0f0f0f0f;
+  m = (m | (m >>> 4)) & 0x00ff00ff;
+  return (m | (m >>> 8)) & 0xffff;
 }
 
 /** One bit per 4-bit block of a word, set when the block has a set bit: 8 bits. */
@@ -75,7 +84,7 @@ function coarsenRow(
     const bit = k * perWord;
     const at = outAt + (bit >> 5);
     if (bit >> 5 >= outStride) break;
-    const blocks = factor === 4 ? blocksOf4(v) : blocksOf8(v);
+    const blocks = factor === 2 ? blocksOf2(v) : factor === 4 ? blocksOf4(v) : blocksOf8(v);
     out[at] = (out[at] as number) | (blocks << (bit & 31));
   }
 }

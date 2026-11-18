@@ -31,7 +31,10 @@ export interface ArrangeProgress {
   passes: number;
   /** Film length of the best layout so far, in mm. */
   filmMm: number;
-  /** The sheet with the best layout so far, when this pass improved it. */
+  /**
+   * The sheet with the best layout so far, when this pass improved it and it is one Arrange
+   * would return (shorter than a valid layout already on the sheet).
+   */
   sheet: Sheet | null;
 }
 
@@ -95,6 +98,11 @@ interface Search {
   maxPasses: number;
   passes: number;
   best: Scored | null;
+  /**
+   * The layout as it stands, when it has no placement problem: "Arrange made it worse" must
+   * never happen, so only a shorter layout may replace it.
+   */
+  keep: Scored | null;
   /** No layout can need less film than this; reaching it ends the search. */
   floorMm: number;
 }
@@ -145,10 +153,12 @@ function offer(search: Search, placed: Design[]): Scored {
   search.passes++;
   const improved = isBetter(scored, search.best);
   if (improved) search.best = scored;
+  const { keep } = search;
+  const worth = improved && (!keep || isBetter(scored, keep));
   search.options.onProgress?.({
     passes: search.passes,
-    filmMm: (search.best as Scored).filmMm,
-    sheet: improved ? withPlaced(search.sheet, placed) : null,
+    filmMm: Math.min((search.best as Scored).filmMm, keep?.filmMm ?? Infinity),
+    sheet: worth ? withPlaced(search.sheet, placed) : null,
   });
   return scored;
 }
@@ -422,6 +432,7 @@ function newSearch(
     maxPasses: options.maxPasses ?? Infinity,
     passes: 0,
     best: null,
+    keep: null,
     floorMm: floorOf({ sheet, moving, fixed, options }),
   };
 }
@@ -470,9 +481,8 @@ export function smartArrange(
   const fixed = sheet.designs.filter((d) => !isMoving(d));
   const search = newSearch(sheet, current.map(lay), fixed, options);
   const movingIds = new Set(current.map((d) => d.id));
-  const best = bestLayout(search, movingIds);
-  // "Arrange made it worse" must never happen: a valid layout is only replaced by a shorter one.
   const valid = !hasIssue(sheet, movingIds, PLACEMENT, options.masks);
-  if (valid && !isBetter(best, score(search, current))) return sheet;
-  return withPlaced(sheet, best.placed);
+  if (valid) search.keep = score(search, current);
+  const best = bestLayout(search, movingIds);
+  return search.keep && !isBetter(best, search.keep) ? sheet : withPlaced(sheet, best.placed);
 }
