@@ -42,6 +42,27 @@ worker starts. PSD layers become ordinary PNG images inside the import worker.
 - **Bundle:** 1.67 MB grows to 3.65 MB. That is the cost of both libraries; one HTML file
   cannot load them lazily. It is measured live after each release.
 
+## Real Photoshop files (owner's, 2026-11-19; local only, never committed)
+
+Nine real files were read with ag-psd 34.2.0: logos, mockups, 1.4 to 224 MB, 1320×884 to
+11257×6990 px.
+- **Mode:** all are 8-bit RGB.
+- **Resolution:** 8 of 9 are saved at 72 ppi. That is Photoshop's default and not the print
+  size, so **PSD designs are placed like any image (`PLACEMENT_DPI`), not by the file's
+  resolution.**
+- **Layer kinds:** text layers and smart objects carry their pixels; adjustment layers carry
+  none.
+- **Composite:** every file has one.
+- **Common features:** effects (up to 13 layers in one logo file), masks, clipping, and the
+  blend modes multiply, screen, soft light, color and linear burn. Linear burn has no canvas
+  equivalent, so it falls back to Normal with a note.
+- **Memory:** the 224 MB mockup took 1.5 GB to read in Node and the 11257×6990 logo file
+  0.6 GB, so **files over 300 MB are refused** (*"This PSD is too large to open here (over
+  300 MB). Save a copy with fewer layers, or export the layers you need as PNG."*). Any
+  out-of-memory error is caught and reported for that file.
+- **Node shim:** in Node (unit tests), `initializeCanvas` needs an ImageData maker. The browser
+  worker has one built in.
+
 ## Global constraints
 
 - **Security policy:** keep it as it is, with no new network access; never `unsafe-eval` or
@@ -264,14 +285,13 @@ worker) and `src/editor/pick-dialog.ts`. Modify:
 - **Structure read first.** `readPsd(bytes, { skipLayerImageData, skipCompositeImageData,
   skipThumbnail })` checks the limits first. It refuses:
   - a document over 16384 px per side or 100 MP;
-  - a file over 1 GB;
+  - a file over 300 MB;
   - colour modes other than RGB and Grayscale: *"This PSD is in CMYK. In Photoshop choose Image
     > Mode > RGB Color and save again."*;
   - 16 and 32 bits: *"...Image > Mode > 8 Bits/Channel..."*.
 - **Full read.** Then `readPsd(bytes, { useImageData: true, skipThumbnail: true })`. The parsed
   PSD stays in the worker under a token until `psd-take` or cancel, then is dropped.
-- **`psd-list` returns a tree of `PickItem` data:** label, thumbnail as a small PNG, size in cm
-  from the PSD's resolution, ticked when visible, and notes.
+- **`psd-list` returns a tree of `PickItem` data:** label, thumbnail as a small PNG, pixel size, ticked when visible, and notes.
   - **Notes:**
     - "Effects not included" for a layer with effects;
     - "Adjustment layers not included" on a folder that holds one;
@@ -291,8 +311,8 @@ worker) and `src/editor/pick-dialog.ts`. Modify:
     layers are drawn `source-atop` onto their base layer's own buffer. The folder's opacity
     and mask apply last. Pass-through is treated as normal.
   - **Whole image:** the composite.
-- **Placed size.** It comes from the PSD's resolution (pixels per inch). When missing, it uses
-  today's default (`PLACEMENT_DPI`).
+- **Placed size.** It is placed like any image (`PLACEMENT_DPI`). The file's resolution is
+  ignored, because real files are almost all at 72 ppi.
 - **One layer.** A PSD with one usable layer and no folders skips the picker.
 
 **Tests.**
@@ -303,7 +323,6 @@ worker) and `src/editor/pick-dialog.ts`. Modify:
   - an adjustment layer is left out and its folder gets the note;
   - the effects note;
   - the unsupported blend note;
-  - the size in cm from the resolution;
   - the CMYK, 16-bit and over-limit refusals.
 - **Unit, blend mapping:** each PSD blend mode goes to a canvas operation, and unknown modes go
   to normal with a note.
