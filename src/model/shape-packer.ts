@@ -20,7 +20,9 @@ import { emptyRaster, grownPose, orRow, rowsMeet, type Posed, type Raster } from
 /** Coarse grids, as fine cells per coarse cell. Each must divide 32. */
 const FACTORS = [2, 4, 8] as const;
 /** A shape uses the coarsest grid on which its short side is still this many cells. */
-const MIN_COARSE_SIDE = 24;
+const MIN_COARSE_SIDE = 12;
+/** ...and on which it still has this many places to try across the sheet. */
+const MIN_COARSE_STEPS = 16;
 const SNAP = 1e-6;
 
 export interface Spot {
@@ -128,15 +130,25 @@ function coarsen(raster: Raster, factor: number): CoarseShape {
   return { factor, raster: out, counts, widest };
 }
 
-const coarseCache = new WeakMap<Raster, CoarseShape>();
+const coarseCache = new Map<number, WeakMap<Raster, CoarseShape>>(
+  FACTORS.map((f) => [f, new WeakMap()]),
+);
 
-function coarseOf(raster: Raster): CoarseShape {
-  let shape = coarseCache.get(raster);
+/**
+ * A shape on the coarsest grid that still leaves it enough cells across its short side and
+ * enough places to try across the sheet. A design with little room to spare sideways is thus
+ * searched finely, which is what finds a nest with a millimetre or two of slack.
+ */
+function coarseOf(raster: Raster, maxX: number): CoarseShape {
+  const side = Math.min(raster.cols, raster.rows);
+  const factor =
+    FACTORS.findLast((f) => side / f >= MIN_COARSE_SIDE && maxX / f >= MIN_COARSE_STEPS) ??
+    FACTORS[0];
+  const cache = coarseCache.get(factor) as WeakMap<Raster, CoarseShape>;
+  let shape = cache.get(raster);
   if (!shape) {
-    const side = Math.min(raster.cols, raster.rows);
-    const factor = FACTORS.findLast((f) => side / f >= MIN_COARSE_SIDE) ?? FACTORS[0];
     shape = coarsen(raster, factor);
-    coarseCache.set(raster, shape);
+    cache.set(raster, shape);
   }
   return shape;
 }
@@ -200,6 +212,11 @@ class CoarseGrid {
   taken = new Uint32Array(0);
   /** Free cells in each row; rows never written are wholly free. */
   freeCells = new Uint16Array(0);
+  /**
+   * A grid is only kept up to date once a shape has searched on it: a job of large designs
+   * never pays for the fine copies.
+   */
+  inUse = false;
 
   constructor(
     readonly factor: number,
@@ -319,13 +336,26 @@ export class ShapePacker {
       const end = at + this.stride - 1;
       this.taken[end] = (this.taken[end] as number) & this.lastWord;
     }
-    for (const grid of this.grids) {
-      const f = grid.factor;
-      for (let r = Math.floor(top / f); r * f < bottom; r++) {
-        mergeRows(this.merged, this.taken, this.stride, r * f, f);
-        grid.update(r, this.merged, this.stride);
-      }
+    for (const grid of this.grids) if (grid.inUse) this.refresh(grid, top, bottom);
+  }
+
+  /** Brings a coarse grid up to date with the fine rows from `top` up to `bottom`. */
+  private refresh(grid: CoarseGrid, top: number, bottom: number): void {
+    const f = grid.factor;
+    for (let r = Math.floor(top / f); r * f < bottom; r++) {
+      mergeRows(this.merged, this.taken, this.stride, r * f, f);
+      grid.update(r, this.merged, this.stride);
     }
+  }
+
+  /** The coarse grid a shape searches on, brought up to date the first time it is used. */
+  private gridFor(shape: CoarseShape): CoarseGrid {
+    const grid = this.grids.find((g) => g.factor === shape.factor) as CoarseGrid;
+    if (!grid.inUse) {
+      grid.inUse = true;
+      this.refresh(grid, 0, this.rows);
+    }
+    return grid;
   }
 
   /** True when the raster, with its top-left cell at (x, y), touches no taken cell. */
@@ -406,9 +436,9 @@ export class ShapePacker {
 
   /** Scans one sheet: its top row is tried cell by cell first, then the coarse grid. */
   private findIn(raster: Raster, minY: number, maxY: number, maxX: number): Spot | null {
-    const shape = coarseOf(raster);
+    const shape = coarseOf(raster, maxX);
     const f = shape.factor;
-    const grid = this.grids.find((g) => g.factor === f) as CoarseGrid;
+    const grid = this.gridFor(shape);
     const firstRow = Math.ceil(minY / f);
     const lastRow = Math.floor(maxY / f);
     const lastCol = Math.floor(maxX / f);

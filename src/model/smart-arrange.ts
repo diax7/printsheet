@@ -60,9 +60,7 @@ const BOX_PASSES = 40;
  * How much longer (mm) a changed order may make the layout and still often be kept at the start
  * of the search; it falls to zero as the time runs out.
  */
-const HEAT_MM = 30;
-/** Share of changes that place the lowest design earlier. */
-const EARLIER_SHARE = 0.3;
+const HEAT_MM = 80;
 /** Diagonal angles tried for a design that fits the sheet at no quarter turn. */
 const DIAGONAL_STEP_DEG = 15;
 const EPS = 1e-6;
@@ -193,34 +191,17 @@ function reorder(order: readonly number[], random: () => number): number[] {
   return next;
 }
 
-/** The layout the search is changing: its genome, its cost, and the design that ends lowest. */
+/** The layout the search is changing: its genome and its cost. */
 interface Current {
   genome: Genome;
   cost: number;
-  lowest: number;
-}
-
-/** Index of the design whose bottom edge is lowest: the one that sets the film length. */
-function lowestOf(placed: readonly Design[]): number {
-  let lowest = 0;
-  let bottom = -Infinity;
-  placed.forEach((d, i) => {
-    const y = footprint(d).maxY;
-    if (y > bottom) {
-      bottom = y;
-      lowest = i;
-    }
-  });
-  return lowest;
 }
 
 /**
  * A copy of the current genome with one small change: one design's turn pinned, the rule
- * switched, the design that ends lowest placed earlier (it is the one to find a better spot
- * for), or any two designs reordered.
+ * switched, or two designs reordered.
  */
-function mutate(current: Current, a: Annealing, random: () => number): Genome {
-  const g = current.genome;
+function mutate(g: Genome, a: Annealing, random: () => number): Genome {
   const r = random();
   if (a.turnCount > 1 && r < a.pinShare) {
     const pins = [...g.pins];
@@ -228,12 +209,6 @@ function mutate(current: Current, a: Annealing, random: () => number): Genome {
     return { ...g, pins };
   }
   if (a.rules && r > 0.95) return { ...g, rule: g.rule === 'bottom' ? 'top' : 'bottom' };
-  const at = g.order.indexOf(current.lowest);
-  if (r > 0.95 - EARLIER_SHARE && at > 0) {
-    const order = g.order.filter((i) => i !== current.lowest);
-    order.splice(Math.floor(random() * at), 0, current.lowest);
-    return { ...g, order };
-  }
   return { ...g, order: reorder(g.order, random) };
 }
 
@@ -273,15 +248,14 @@ function anneal(search: Search, a: Annealing): void {
   const limit = firstPass + a.starts.length + few;
   for (let pass = 0; search.passes < limit && !finished(search); pass++) {
     const start = a.starts[pass];
-    const genome: Genome = start ?? mutate(current as Current, a, search.random);
+    const genome: Genome = start ?? mutate((current as Current).genome, a, search.random);
     const placed = a.decode(genome);
     if (!placed) return;
     const cost = costOf(offer(search, placed));
-    const lowest = lowestOf(placed);
     const heat = HEAT_MM * (1 - progress(search, startedAt, firstPass)) ** 2;
     const worse = current ? cost - current.cost : -1;
     const lucky = !start && search.random() < Math.exp(-worse / Math.max(heat, 1e-9));
-    if (worse <= 0 || lucky) current = { genome, cost, lowest };
+    if (worse <= 0 || lucky) current = { genome, cost };
   }
 }
 
@@ -357,7 +331,7 @@ function searchShapes(search: Search, masks: Masks): void {
   anneal(search, {
     starts,
     turnCount: turns.length,
-    // Pinning turns paid off for rectangles and not for shapes on the measured job.
+    // Pinning turns paid off for rectangles; for shapes no gain could be measured.
     pinShare: 0,
     rules: true,
     decode: (g) => decoder.decode(g.order, g.rule, g.pins),
