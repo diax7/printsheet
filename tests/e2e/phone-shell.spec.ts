@@ -334,8 +334,12 @@ async function reach(page: Page, target: Locator): Promise<void> {
 }
 
 test('every PC control has a path on the phone (the action inventory)', async ({ page }) => {
+  // Only phone paths: taps on the bars, sheets and menus; sheets and menus close with their
+  // Close button or by tapping their bar button again.
   await addImages(page, ['f-shape.png', 'bordered.png', 'opaque.png']);
-  await page.keyboard.press('Escape');
+  await barButton(page, 'Deselect').click();
+  const closeSheet = (name: string): Promise<void> =>
+    sheet(page, name).getByRole('button', { name: 'Close' }).click();
   const menu = (name: string): Locator =>
     page.getByRole('menu').getByRole('menuitem', { name, exact: true });
 
@@ -372,7 +376,7 @@ test('every PC control has a path on the phone (the action inventory)', async ({
     '#about',
   ])
     await reach(page, page.locator(selector));
-  await page.keyboard.press('Escape');
+  await closeSheet('More');
 
   // Width preset and its menu, width, gap, gap measured between, layout, length: Sheet.
   await barButton(page, 'Sheet').click();
@@ -393,7 +397,7 @@ test('every PC control has a path on the phone (the action inventory)', async ({
   await reach(page, page.locator('#page-length'));
   await reach(page, page.locator('[data-last-page="full"]'));
   await page.locator('[data-layout="single"]').click();
-  await page.keyboard.press('Escape');
+  await closeSheet('Sheet');
 
   // The design list, choosing, ticking several, Select all: Designs.
   await barButton(page, 'Designs').click();
@@ -401,7 +405,7 @@ test('every PC control has a path on the phone (the action inventory)', async ({
   await reach(page, page.locator('.design-check').first());
   await reach(page, page.locator('#select-all'));
   await page.locator('.design-item', { hasText: 'opaque' }).locator('.design-name').click();
-  await page.keyboard.press('Escape');
+  await closeSheet('Designs');
 
   // One design: Duplicate, Delete, Lock, Rotate in the bar; flip, layer order, copies in More.
   for (const name of ['Duplicate', 'Delete', 'Lock', 'Rotate', 'Deselect'])
@@ -417,7 +421,8 @@ test('every PC control has a path on the phone (the action inventory)', async ({
     'Add copies…',
   ])
     await reach(page, menu(name));
-  await page.keyboard.press('Escape');
+  await barButton(page, 'More').click();
+  await expect(page.getByRole('menu')).toHaveCount(0);
 
   // Size, keep proportions, angle, name, warnings, Move onto the sheet: Size.
   await barButton(page, 'Size').click();
@@ -425,16 +430,22 @@ test('every PC control has a path on the phone (the action inventory)', async ({
     await reach(page, page.locator(selector));
   await typeField(page, '#insp-width', '70');
   await reach(page, page.getByRole('button', { name: 'Move onto the sheet' }));
-  await page.keyboard.press('Escape');
+  await closeSheet('Size');
 
-  // Several: Align and Distribute; Arrange selection and allow turning through More.
-  await page.keyboard.press('Control+a');
+  // Several, chosen with Select all in Designs: Align and Distribute; Arrange selection and
+  // allow turning through More. Designs is in the bar while nothing is selected.
+  await barButton(page, 'Deselect').click();
+  await barButton(page, 'Designs').click();
+  await page.locator('#select-all').click();
+  await closeSheet('Designs');
+  expect((await state(page)).selection).toHaveLength(3);
   for (const name of ['Duplicate', 'Delete', 'Lock all', 'Deselect'])
     await reach(page, barButton(page, name));
   await barButton(page, 'Align').click();
   for (const name of ['Align left', 'Centre vertically', 'Distribute horizontally'])
     await reach(page, menu(name));
-  await page.keyboard.press('Escape');
+  await barButton(page, 'Align').click();
+  await expect(page.getByRole('menu')).toHaveCount(0);
   await barButton(page, 'More').click();
   await reach(page, menu('Arrange selection'));
   await menu('Turning and Distribute…').click();
