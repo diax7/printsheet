@@ -272,16 +272,11 @@ function openFrom(button: HTMLButtonElement, spec: BarButton, keyboard: boolean)
   });
 }
 
-/** Mounts the bar in `deps.overlay`; it follows the store and the view from then on. */
-export function mountActionBar(deps: ActionBarDeps): void {
-  const { store, view, overlay, scroller } = deps;
-  const bar = el('div', { class: 'action-bar', role: 'toolbar', id: 'action-bar', hidden: true });
-  overlay.append(bar);
+/** The bar's buttons, kept in step with the selection, with one tab stop (roving tabindex). */
+function barContents(deps: ActionBarDeps, bar: HTMLElement): { render(): void } {
   let key = '';
   let idsKey = '';
   let rovingAction = 'duplicate';
-  let gesture = false;
-  let frame = 0;
 
   const buttons = (): HTMLButtonElement[] =>
     [...bar.querySelectorAll<HTMLButtonElement>('.bar-btn')].filter((b) => !b.disabled);
@@ -295,8 +290,15 @@ export function mountActionBar(deps: ActionBarDeps): void {
       b.tabIndex = b === target ? 0 : -1;
   }
 
+  function specsFor(chosen: Design[]): BarButton[] {
+    const first = chosen[0];
+    if (chosen.length > 1) return manyButtons(deps, chosen);
+    return first ? singleButtons(deps, first) : [];
+  }
+
+  /** Rebuilds the buttons when the selection or its lock and flips change; focus stays put. */
   function render(): void {
-    const chosen = selected(store);
+    const chosen = selected(deps.store);
     const next = JSON.stringify(chosen.map((d) => [d.id, d.locked, d.flipX, d.flipY]));
     if (next === key) return;
     key = next;
@@ -304,18 +306,15 @@ export function mountActionBar(deps: ActionBarDeps): void {
     const nextIds = chosen.map((d) => d.id).join(',');
     if (nextIds !== idsKey) closeMenu();
     idsKey = nextIds;
-    const refocus = bar.contains(document.activeElement)
-      ? (document.activeElement as HTMLElement).dataset['action']
-      : undefined;
-    const first = chosen[0];
-    const specs =
-      chosen.length > 1 ? manyButtons(deps, chosen) : first ? singleButtons(deps, first) : [];
+    const active = document.activeElement;
+    const refocus =
+      active instanceof HTMLElement && bar.contains(active) ? active.dataset['action'] : undefined;
     bar.setAttribute(
       'aria-label',
       chosen.length > 1 ? `${chosen.length} selected designs` : 'Selected design',
     );
     bar.replaceChildren(
-      ...specs.map((spec) => {
+      ...specsFor(chosen).map((spec) => {
         const button = buttonElement(spec);
         button.addEventListener('click', (event) =>
           spec.menu ? openFrom(button, spec, event.detail === 0) : spec.run?.(),
@@ -330,48 +329,49 @@ export function mountActionBar(deps: ActionBarDeps): void {
         ?.focus();
   }
 
-  function hide(): void {
-    if (bar.hidden) return;
-    // Focus must not vanish with the bar: give it back to the sheet.
-    if (bar.contains(document.activeElement)) scroller.focus({ preventScroll: true });
-    bar.hidden = true;
-  }
-
-  function place(): void {
-    frame = 0;
-    const ids = store.get().selection;
-    const screen = gesture || ids.length === 0 ? null : view.screenBox(ids);
-    if (!screen) return hide();
-    const origin = overlay.getBoundingClientRect();
-    const shift = (r: Rect): Rect => ({
-      left: r.left - origin.left,
-      top: r.top - origin.top,
-      right: r.right - origin.left,
-      bottom: r.bottom - origin.top,
-    });
-    bar.hidden = false;
-    const placement = placeBar({
-      box: shift(screen.box),
-      reach: shift(screen.reach),
-      bar: { width: bar.offsetWidth, height: bar.offsetHeight },
-      area: { width: scroller.clientWidth, height: scroller.clientHeight },
-    });
-    if (!placement) return hide();
-    bar.style.transform = `translate(${Math.round(placement.left)}px, ${Math.round(placement.top)}px)`;
-    bar.dataset['side'] = placement.side;
-  }
-
-  const schedule = (): void => {
-    if (!frame) frame = requestAnimationFrame(place);
-  };
-
   bar.addEventListener('focusin', (event) => {
     const action = (event.target as HTMLElement).dataset['action'];
     if (action) setRoving(action);
   });
-  bar.addEventListener('keydown', (event) => onBarKey(event, buttons(), scroller));
-  // The wheel over the bar scrolls (with Ctrl, zooms) the sheet under it, as if it were not
-  // there; the bar sits where the pointer often is.
+  bar.addEventListener('keydown', (event) => onBarKey(event, buttons(), deps.scroller));
+  return { render };
+}
+
+function hideBar(bar: HTMLElement, scroller: HTMLElement): void {
+  if (bar.hidden) return;
+  // Focus must not vanish with the bar: give it back to the sheet.
+  if (bar.contains(document.activeElement)) scroller.focus({ preventScroll: true });
+  bar.hidden = true;
+}
+
+/** Puts the bar by the selection, or hides it (no selection, mid-gesture, out of view). */
+function placeOrHide(deps: ActionBarDeps, bar: HTMLElement, gesture: boolean): void {
+  const { store, view, overlay, scroller } = deps;
+  const ids = store.get().selection;
+  const screen = gesture || ids.length === 0 ? null : view.screenBox(ids);
+  if (!screen) return hideBar(bar, scroller);
+  const origin = overlay.getBoundingClientRect();
+  const shift = (r: Rect): Rect => ({
+    left: r.left - origin.left,
+    top: r.top - origin.top,
+    right: r.right - origin.left,
+    bottom: r.bottom - origin.top,
+  });
+  // Shown before measuring: a hidden bar has no size. Nothing is painted in between.
+  bar.hidden = false;
+  const placement = placeBar({
+    box: shift(screen.box),
+    reach: shift(screen.reach),
+    bar: { width: bar.offsetWidth, height: bar.offsetHeight },
+    area: { width: scroller.clientWidth, height: scroller.clientHeight },
+  });
+  if (!placement) return hideBar(bar, scroller);
+  bar.style.transform = `translate(${Math.round(placement.left)}px, ${Math.round(placement.top)}px)`;
+  bar.dataset['side'] = placement.side;
+}
+
+/** The wheel over the bar scrolls (with Ctrl, zooms) the sheet under it, as if it were not there. */
+function passWheelThrough(bar: HTMLElement, scroller: HTMLElement): void {
   bar.addEventListener(
     'wheel',
     (event) => {
@@ -381,9 +381,27 @@ export function mountActionBar(deps: ActionBarDeps): void {
     },
     { passive: false },
   );
+}
+
+/** Mounts the bar in `deps.overlay`; it follows the store and the view from then on. */
+export function mountActionBar(deps: ActionBarDeps): void {
+  const { store, view, overlay, scroller } = deps;
+  const bar = el('div', { class: 'action-bar', role: 'toolbar', id: 'action-bar', hidden: true });
+  overlay.append(bar);
+  const contents = barContents(deps, bar);
+  let gesture = false;
+  let frame = 0;
+  // Many triggers can fire in one frame (a store change, a render, a scroll): place once.
+  const schedule = (): void => {
+    if (frame) return;
+    frame = requestAnimationFrame(() => {
+      frame = 0;
+      placeOrHide(deps, bar, gesture);
+    });
+  };
 
   store.subscribe(() => {
-    render();
+    contents.render();
     schedule();
   });
   view.onRender(schedule);
@@ -402,9 +420,10 @@ export function mountActionBar(deps: ActionBarDeps): void {
     schedule();
   });
   window.addEventListener('resize', schedule);
+  passWheelThrough(bar, scroller);
   mountRightClick(deps, bar);
   mountAltF10(bar);
-  render();
+  contents.render();
 }
 
 /** Arrow keys, Home and End move along the bar; Escape goes back to the sheet. */
