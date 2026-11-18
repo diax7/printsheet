@@ -189,8 +189,20 @@ rectangles are; Arrange in Real shape gives a shorter sheet; stress 200 designs 
 The owner then asked for a smart Arrange in both spacing modes ("the most important feature"),
 so Phase 3 grew from "shape spacing" into "shape spacing and an Arrange that searches".
 
-- **Spike result (the owner's 3.03 m job, 23 designs, 5 mm gap):** see the report for the table.
-  Go: Real shape beats rectangles by far more than 5%.
+- **Spike result** (the owner's 3.03 m job: 23 designs of 17 images on 58 cm, 5 mm gap, images
+  cleaned of haze as the import now does; new Arrange at its 4 s budget, six seeds, on a busy
+  machine). Go: Real shape is 13% under the rectangle search and 27% under the old Arrange.
+
+  | Layout | Film |
+  | --- | --- |
+  | By hand (12 pairs of rectangles overlap, 3 pairs of ink under 5 mm apart) | 3.03 m |
+  | Old Arrange (one pass, turning allowed) | 3.98 m |
+  | New Arrange, Rectangles | 3.34 to 3.40 m, mean 3.37 m |
+  | New Arrange, Real shapes | 2.83 to 2.98 m, mean 2.92 m |
+
+  The rectangles alone need 3.04 m of film before any gap, so no rectangle layout can match the
+  hand layout; the ink alone needs 1.88 m. No mask is near its full rectangle (0.23 to 0.89
+  filled). An alpha threshold would not help: the ink bound moves from 1.90 to 1.89 m.
 - **Arrange is a search** (`model/smart-arrange.ts`): simulated annealing over greedy placements
   (order, turn pins for rectangles, spot rule for shapes), about 4 s, deterministic for a seed
   and pass limit. A layout with no placement problem is only replaced by a shorter one.
