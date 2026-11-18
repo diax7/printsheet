@@ -34,7 +34,8 @@ them).
   themselves, not the rectangles around them, so Arrange fits one design into the empty corner
   of another, as you would by hand. Any visible pixel counts as part of the design, however
   faint, and the outline is measured on a 1 mm grid that never errs on the tight side. Prefer
-  the old way? Set **Gap measured between** to **Rectangles** in the sheet settings.
+  the old way? Set **Gap measured between** to **Rectangles** in the sheet settings; the app
+  remembers it. (Sheets saved before this choice existed open with real shapes until you choose.)
 - **Warnings that protect the print:**
   - sharpness: green at 300 DPI or more, amber from 150 to 299, red below 150;
   - an image with no transparent background (it would print as a solid rectangle);

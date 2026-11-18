@@ -60,7 +60,9 @@ no pricing.
     too close is never missed: the measured gap is never larger than the real one, and may be
     up to about 2 mm smaller. The side edges and the splits still use each design's rectangle;
     Real shapes only changes the gap. The choice is saved with the sheet and remembered for new
-    sheets; a file saved before the choice existed opens with Rectangles, as it was laid out.
+    sheets. Sheets saved before the choice existed all say Rectangles without anyone having
+    chosen it, so they open with Real shapes for as long as the user has never picked a spacing
+    in this browser; after that, a saved sheet opens as saved.
 
 ### Designs
 
