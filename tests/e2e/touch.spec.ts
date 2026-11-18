@@ -320,3 +320,84 @@ test('a touch never opens the browser menu or the right-click menu; a mouse stil
   await page.mouse.click(at.x, at.y, { button: 'right' });
   await expect(page.getByRole('menu')).toBeVisible();
 });
+
+/**
+ * One finger from `from` to `to`, with each touch event sent BEFORE its pointer event (the order
+ * WebKit may use; Chromium sends pointer events first). Built by hand in the page.
+ */
+async function dragTouchFirst(page: Page, from: Spot, to: Spot, steps = 6): Promise<void> {
+  await page.evaluate(
+    ({ start, end, count }) => {
+      const target = document.querySelector('.upper-canvas');
+      if (!target) throw new Error('no canvas');
+      const send = (kind: 'start' | 'move' | 'end', x: number, y: number): void => {
+        const finger = new Touch({ identifier: 7, target, clientX: x, clientY: y });
+        const live = kind === 'end' ? [] : [finger];
+        target.dispatchEvent(
+          new TouchEvent(`touch${kind}`, {
+            bubbles: true,
+            cancelable: true,
+            touches: live,
+            targetTouches: live,
+            changedTouches: [finger],
+          }),
+        );
+        const pointer = { start: 'pointerdown', move: 'pointermove', end: 'pointerup' }[kind];
+        target.dispatchEvent(
+          new PointerEvent(pointer, {
+            bubbles: true,
+            cancelable: true,
+            pointerId: 7,
+            pointerType: 'touch',
+            isPrimary: true,
+            clientX: x,
+            clientY: y,
+            button: kind === 'move' ? -1 : 0,
+            buttons: kind === 'end' ? 0 : 1,
+          }),
+        );
+      };
+      send('start', start.x, start.y);
+      for (let i = 1; i <= count; i++)
+        send(
+          'move',
+          start.x + ((end.x - start.x) * i) / count,
+          start.y + ((end.y - start.y) * i) / count,
+        );
+      send('end', end.x, end.y);
+    },
+    { start: from, end: to, count: steps },
+  );
+}
+
+test('touch events first: a drag starting on a design that is not chosen pans', async ({
+  page,
+}) => {
+  await addImages(page, ['f-shape.png', 'bordered.png']);
+  await barButton(page, 'Deselect').click();
+  await zoomIn(page, 8);
+  await scrollHome(page);
+  const before = await designs(page);
+  const d = before[1];
+  if (!d) throw new Error('no design');
+  const on = await toClient(page, d.xMm, d.yMm);
+  const scroll = await scrollOf(page);
+  await dragTouchFirst(page, on, { x: on.x - 10, y: on.y - 150 });
+  expect((await scrollOf(page)).y - scroll.y).toBeGreaterThan(100);
+  expect(await designs(page)).toEqual(before);
+  expect((await state(page)).selection).toEqual([]);
+});
+
+test('touch events first: the chosen design moves on two drags in a row', async ({ page }) => {
+  const d = await oneBigDesign(page);
+  await tapOn(page, d);
+  const first = await toClient(page, d.xMm, d.yMm);
+  await dragTouchFirst(page, first, { x: first.x + 30, y: first.y + 40 });
+  const [once] = await designs(page);
+  if (!once) throw new Error('no design');
+  expect(once.xMm - d.xMm).toBeGreaterThan(15);
+  const second = await toClient(page, once.xMm, once.yMm);
+  await dragTouchFirst(page, second, { x: second.x + 30, y: second.y + 40 });
+  const [twice] = await designs(page);
+  expect((twice?.xMm ?? 0) - once.xMm).toBeGreaterThan(15);
+});

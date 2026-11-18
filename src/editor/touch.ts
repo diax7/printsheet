@@ -9,10 +9,11 @@
  * off, so the design goes back where it was.
  *
  * Fabric reads touch events (`touchstart` on the canvas, `touchmove`/`touchend` on the
- * document), not pointer events, so the app watches pointer events (they come first) and keeps
- * the touch events of its own gestures from Fabric. It also cancels them, which stops the
- * browser's mouse events after a tap from reaching Fabric. Pointer events are only watched,
- * never stopped: other parts of the page listen to them.
+ * document), not pointer events, so the app watches pointer events and keeps the touch events of
+ * its own gestures from Fabric. It also cancels them, which stops the browser's mouse events
+ * after a tap from reaching Fabric. Pointer events are only watched, never stopped: other parts
+ * of the page listen to them. Who owns a touch is decided on its first event, a pointerdown or a
+ * touchstart: Chromium sends pointer events first, and WebKit may not.
  */
 import type { CanvasView } from '@/editor/canvas';
 import { isTyping } from '@/editor/dom';
@@ -54,7 +55,13 @@ interface Gesture {
   /** A second finger turned Fabric's drag into a pinch. */
   fabricCalledOff: boolean;
   timer: number;
+  /** Where and when the first finger landed, so its second event does not start again. */
+  began: (Spot & { time: number }) | null;
 }
+
+/** The pointerdown and touchstart of one finger come this close together. */
+const SAME_TOUCH_MS = 50;
+const SAME_TOUCH_PX = 10;
 
 const idle = (): Gesture => ({
   owner: 'none',
@@ -65,6 +72,7 @@ const idle = (): Gesture => ({
   pinch: null,
   fabricCalledOff: false,
   timer: 0,
+  began: null,
 });
 
 const spotOf = (event: PointerEvent): Spot => ({ x: event.clientX, y: event.clientY });
@@ -113,11 +121,20 @@ function longPress(ctx: Ctx): void {
   ctx.deps.openMore(start);
 }
 
+/** True when this is the other first event (pointer or touch) of the finger already begun. */
+function sameFinger(g: Gesture, at: Spot): boolean {
+  const began = g.began;
+  if (g.owner === 'none' || !began) return false;
+  return performance.now() - began.time < SAME_TOUCH_MS && distance(began, at) < SAME_TOUCH_PX;
+}
+
 /** A first finger: Fabric's when it lands on the chosen design or its handles, else the app's. */
 function begin(ctx: Ctx, at: Spot): void {
+  if (sameFinger(ctx.g, at)) return;
   reset(ctx);
   const { view, scroller } = ctx.deps;
   const g = ctx.g;
+  g.began = { ...at, time: performance.now() };
   if (view.touchLandsOnSelection(at.x, at.y)) {
     g.owner = 'fabric';
     return;
@@ -227,12 +244,19 @@ function watchFingers(ctx: Ctx): void {
   surface.addEventListener('pointercancel', () => reset(ctx), capture);
 }
 
+const touchSpot = (event: TouchEvent): Spot => {
+  const finger = event.changedTouches[0];
+  return { x: finger?.clientX ?? 0, y: finger?.clientY ?? 0 };
+};
+
 /** Keeps the touch events of the app's own gestures from Fabric (and from the browser). */
 function guardFabric(ctx: Ctx): void {
   for (const type of ['touchstart', 'touchmove', 'touchend', 'touchcancel'] as const) {
     ctx.deps.surface.addEventListener(
       type,
       (event) => {
+        // The touch came before its pointer event: decide who owns it now, before Fabric sees it.
+        if (type === 'touchstart' && ctx.g.fingers.size === 0) begin(ctx, touchSpot(event));
         if (!keptFromFabric(ctx.g, event)) return;
         event.stopImmediatePropagation();
         if (event.cancelable) event.preventDefault();

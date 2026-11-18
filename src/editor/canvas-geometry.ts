@@ -108,6 +108,9 @@ type Landing = 'chosen' | 'other' | 'empty';
  *    a corner can still be grabbed near the corner, while a small one (a few pixels at fit zoom)
  *    moves under a finger instead of scaling.
  */
+// This must run before Fabric sees the touch (its touchstart), because Fabric hit-tests the
+// handles with these sizes when the touch starts; touch.ts calls it while deciding who owns the
+// touch, on the first event of the touch.
 function sizeTouchHandles(active: FabricObject, scale: number, landing: Landing): void {
   const side = Math.min(active.getScaledWidth(), active.getScaledHeight()) * scale;
   const size = {
