@@ -1,5 +1,6 @@
 /**
- * The PC editor's floating action bar and its menus, at 1440 × 900. Results are read from the model through `window.__printsheet`.
+ * The PC editor's floating action bar, its menus and the new shortcuts (Space + drag, Alt + drag,
+ * "?"), at 1440 × 900. Results are read from the model through `window.__printsheet`.
  */
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import {
@@ -350,6 +351,94 @@ test('keyboard: Alt+F10 and Tab reach the bar, arrows move along it, Escape come
   // Tab from the sheet goes to the bar, onto the button used last.
   await page.keyboard.press('Tab');
   await expect(barButton(page, 'More')).toBeFocused();
+});
+
+test('Space + drag pans the sheet without selecting or moving anything', async ({ page }) => {
+  await addImages(page, ['f-shape.png', 'bordered.png']);
+  await page.keyboard.press('Escape');
+  for (let i = 0; i < 3; i++) await page.click('#zoom-in');
+  const scroller = page.locator('#scroller');
+  await scrollSheet(page, { left: 0, top: 0 });
+  const before = await designs(page);
+  const [a] = before;
+  if (!a) throw new Error('no design');
+  const start = await toClient(page, a.xMm, a.yMm);
+  // A zoom button had focus; a click on the sheet takes it, so Space pans instead of zooming.
+  await page.mouse.click(start.x, start.y);
+  expect((await state(page)).selection).toEqual([a.id]);
+  const zoom = await page.locator('#zoom-value').textContent();
+  await page.keyboard.down('Space');
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x - 100, start.y - 10, { steps: 5 });
+  await page.mouse.up();
+  await page.keyboard.up('Space');
+  expect(await scroller.evaluate((el) => el.scrollLeft)).toBeCloseTo(100, -1);
+  expect(await designs(page)).toEqual(before);
+  expect((await state(page)).selection).toEqual([a.id]);
+  await expect(page.locator('#zoom-value')).toHaveText(zoom ?? '');
+});
+
+test('Alt + drag leaves a copy in place and moves the design; one undo takes both back', async ({
+  page,
+}) => {
+  await addImages(page, ['f-shape.png']);
+  const before = await designs(page);
+  const d = before[0];
+  if (!d) throw new Error('no design');
+  const start = await toClient(page, d.xMm, d.yMm);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(start.x, start.y);
+  await page.mouse.down();
+  await page.mouse.move(start.x + 60, start.y + 10, { steps: 6 });
+  await page.mouse.move(start.x + 120, start.y + 40, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+  const after = await designs(page);
+  expect(after).toHaveLength(2);
+  const moved = after.find((x) => x.id === d.id);
+  const copy = after.find((x) => x.id !== d.id);
+  expect(moved?.xMm).toBeGreaterThan(d.xMm + 20);
+  expect(copy).toMatchObject({ xMm: d.xMm, yMm: d.yMm, widthMm: d.widthMm, locked: false });
+  expect((await state(page)).selection).toEqual([d.id]);
+  await page.keyboard.press('Control+z');
+  expect(await designs(page)).toEqual(before);
+});
+
+test('Alt on a corner handle still scales from the centre, without a copy', async ({ page }) => {
+  await addImages(page, ['f-shape.png']);
+  const d = await only(page);
+  const box = footprint(d);
+  const corner = await toClient(page, box.maxX, box.maxY);
+  await page.keyboard.down('Alt');
+  await page.mouse.move(corner.x, corner.y);
+  await page.mouse.down();
+  await page.mouse.move(corner.x + 20, corner.y + 30, { steps: 6 });
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+  const after = await designs(page);
+  expect(after).toHaveLength(1);
+  expect(after[0]?.widthMm).toBeGreaterThan(d.widthMm * 1.2);
+  expect(after[0]?.xMm).toBeCloseTo(d.xMm, 0);
+  expect(after[0]?.yMm).toBeCloseTo(d.yMm, 0);
+});
+
+test('"?" opens the shortcuts list, but not while typing', async ({ page }) => {
+  await expect(page.locator('#inspector .kbd-list')).toHaveCount(0);
+  await page.keyboard.press('?');
+  const dialog = page.locator('#shortcuts-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toContainText('Space+drag');
+  await expect(dialog).toContainText('Ctrl+Y');
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await page.locator('#show-shortcuts').click();
+  await expect(dialog).toBeVisible();
+  await page.keyboard.press('Escape');
+  await addImages(page, ['f-shape.png']);
+  await page.locator('#insp-name').fill('');
+  await page.locator('#insp-name').pressSequentially('What?');
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#insp-name')).toHaveValue('What?');
 });
 
 test.describe('at 1000 px wide', () => {

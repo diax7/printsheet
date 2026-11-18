@@ -36,6 +36,8 @@ import { Packer } from '@/model/packer';
 import { bandsFor, fallbackTop } from '@/model/pages';
 import { mountLayoutControls } from '@/editor/layout-controls';
 import { mountActionBar } from '@/editor/action-bar';
+import { mountSpacePan } from '@/editor/space-pan';
+import { mountShortcutsKey } from '@/editor/shortcuts';
 
 const emptySheet = (settings = DEFAULT_SETTINGS): Sheet => ({
   designs: [],
@@ -108,6 +110,8 @@ mountActionBar({
   surface: byId('viewport'),
   arrange: (ids) => void arrange.run(ids),
 });
+mountSpacePan(canvasView, byId('viewport'));
+mountShortcutsKey();
 const rulerTop = byId<HTMLCanvasElement>('ruler-top');
 const rulerLeft = byId<HTMLCanvasElement>('ruler-left');
 canvasView.onViewChange(() =>

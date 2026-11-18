@@ -11,6 +11,7 @@
  *  - View → store happens once per gesture, on `object:modified` (never while dragging).
  *  - Multi-selections only move. Single designs scale uniformly from the corners and rotate.
  *  - Selection events caused by our own sync are ignored (`syncing` guard).
+ *  - Alt + drag leaves copies where the designs started (one commit with the move).
  */
 import {
   ActiveSelection,
@@ -28,6 +29,7 @@ import { drawMat, drawSheets, viewLengthMm } from '@/editor/film';
 import { normalizeAngle, updateDesigns } from '@/model/ops';
 import { formatCm } from '@/model/units';
 import type { Design, Sheet } from '@/model/types';
+import { moveLeavingCopies } from '@/editor/actions';
 import type { Rect } from '@/editor/bar-placement';
 import { loadPreview, readyPreview } from '@/image/previews';
 import type { Store } from '@/store/store';
@@ -136,6 +138,26 @@ function withHandles(box: Rect, obj: FabricObject, offset: { x: number; y: numbe
   return reach;
 }
 
+/** Draws designs at their stored place: the copies an Alt + drag leaves behind, while it runs. */
+function drawStayingCopies(
+  ctx: CanvasRenderingContext2D,
+  v: TMat2D,
+  retina: number,
+  items: ReadonlyArray<{ d: Design; image: CanvasImageSource }>,
+): void {
+  ctx.save();
+  ctx.setTransform(retina * v[0], 0, 0, retina * v[3], retina * v[4], retina * v[5]);
+  for (const { d, image } of items) {
+    ctx.save();
+    ctx.translate(d.xMm, d.yMm);
+    ctx.rotate((d.angleDeg * Math.PI) / 180);
+    ctx.scale(d.flipX ? -1 : 1, d.flipY ? -1 : 1);
+    ctx.drawImage(image, -d.widthMm / 2, -d.heightMm / 2, d.widthMm, d.heightMm);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
 /** A hatched red square shown where an image could not be drawn on screen. */
 function placeholder(): HTMLCanvasElement {
   const c = document.createElement('canvas');
@@ -197,6 +219,9 @@ export function mountCanvas(
   const renderListeners: Array<() => void> = [];
   const gestureListeners: Array<(active: boolean) => void> = [];
   let gestureActive = false;
+  // Alt was held when a drag of the selection started: copies stay behind. Decided at the start,
+  // like Canva and Figma, so letting go of Alt mid-drag does not change the outcome.
+  let leaveCopies = false;
 
   const scale = (): number => zoom * PX_PER_MM;
 
@@ -475,8 +500,16 @@ export function mountCanvas(
     // Read the result now, commit just after Fabric is done. Events we caused are ignored.
     if (syncing) return;
     const patches = gesturePatches();
+    const copy = leaveCopies;
     if (patches?.size)
-      queueMicrotask(() => store.commit(updateDesigns(store.get().sheet, patches)));
+      queueMicrotask(() =>
+        copy
+          ? moveLeavingCopies(store, patches)
+          : store.commit(updateDesigns(store.get().sheet, patches)),
+      );
+  });
+  canvas.on('before:transform', ({ e, transform }) => {
+    leaveCopies = transform.action === 'drag' && e.altKey;
   });
   const setGesture = (active: boolean): void => {
     if (gestureActive === active) return;
@@ -486,6 +519,7 @@ export function mountCanvas(
   for (const name of ['object:moving', 'object:scaling', 'object:rotating'] as const)
     canvas.on(name, () => setGesture(true));
   canvas.on('mouse:up', () => {
+    leaveCopies = false;
     setGesture(false);
     if (guides.length) {
       guides = [];
@@ -587,7 +621,23 @@ export function mountCanvas(
     ctx.restore();
   }
 
-  canvas.on('before:render', ({ ctx }) => drawBackground(ctx));
+  /** During an Alt + drag the store still holds where the designs started: draw them there. */
+  function drawCopiesLeftBehind(ctx: CanvasRenderingContext2D): void {
+    const ids = new Set(activeIds());
+    const items = store
+      .get()
+      .sheet.designs.filter((d) => ids.has(d.id))
+      .flatMap((d) => {
+        const obj = objects.get(d.id);
+        return obj ? [{ d, image: obj.getElement() }] : [];
+      });
+    drawStayingCopies(ctx, canvas.viewportTransform, canvas.getRetinaScaling(), items);
+  }
+
+  canvas.on('before:render', ({ ctx }) => {
+    drawBackground(ctx);
+    if (leaveCopies && gestureActive) drawCopiesLeftBehind(ctx);
+  });
   canvas.on('after:render', ({ ctx }) => {
     drawOverlay(ctx);
     for (const fn of renderListeners) fn();

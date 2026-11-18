@@ -1,7 +1,7 @@
 /**
  * Right panel: everything about the selection. One design: name, exact size in cm (typed),
  * angle, flips, lock, copies, layer order, alignment to the sheet. Several: align, distribute,
- * duplicate, arrange, delete. Nothing selected: what to do next and the keyboard shortcuts.
+ * duplicate, arrange, delete. Nothing selected: what to do next, and a way to the shortcuts.
  *
  * A locked design is read-only here: its size, angle, flips and position cannot change and it
  * cannot be deleted until it is unlocked.
@@ -23,6 +23,7 @@ import {
 } from '@/editor/actions';
 import { byId, el, icon, readNumber, setInputValue, toast } from '@/editor/dom';
 import { ISSUE_TEXT, isSerious } from '@/editor/panel';
+import { openShortcuts } from '@/editor/shortcuts';
 import type { Store } from '@/store/store';
 
 interface Ctx {
@@ -395,17 +396,14 @@ function renderMany(ctx: Ctx, ids: string[]): HTMLElement {
 }
 
 function renderNone(): HTMLElement {
-  const shortcuts: Array<[string, string]> = [
-    ['Ctrl+V', 'Paste an image'],
-    ['Ctrl+A', 'Select all'],
-    ['Ctrl+D', 'Duplicate'],
-    ['Delete', 'Remove'],
-    ['Arrows', 'Move 1 mm (Shift: 1 cm)'],
-    ['Ctrl+Z', 'Undo'],
-    ['Ctrl+Shift+Z', 'Redo'],
-    ['Ctrl+wheel', 'Zoom'],
-    ['Ctrl+S', 'Save project'],
-  ];
+  const shortcuts = el('button', {
+    class: 'btn btn-outline',
+    type: 'button',
+    id: 'show-shortcuts',
+    text: 'Keyboard shortcuts',
+    title: 'Keyboard shortcuts (?)',
+  });
+  shortcuts.addEventListener('click', openShortcuts);
   return el(
     'div',
     { class: 'inspector inspector-empty' },
@@ -413,12 +411,8 @@ function renderNone(): HTMLElement {
     el('p', {
       text: 'Click a design to see and change its exact size. Drag across the sheet to select several.',
     }),
-    el('h2', { text: 'Shortcuts' }),
-    el(
-      'dl',
-      { class: 'kbd-list' },
-      ...shortcuts.flatMap(([k, v]) => [el('dt', { text: k }), el('dd', { text: v })]),
-    ),
+    el('p', { text: 'Press ? to see every keyboard shortcut.' }),
+    shortcuts,
   );
 }
 
