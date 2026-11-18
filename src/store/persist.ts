@@ -45,6 +45,8 @@ export interface Autosave {
   pause(paused: boolean): void;
   /** True when every change so far is safely stored (nothing waiting, nothing failed). */
   isSaved(): boolean;
+  /** The sheet just loaded is exactly what is stored: drop the save its loading scheduled. */
+  adopt(): void;
 }
 
 export function createAutosave(
@@ -157,6 +159,11 @@ export function createAutosave(
     },
 
     isSaved: () => saved,
+
+    adopt() {
+      window.clearTimeout(timer);
+      saved = true;
+    },
   };
 }
 
