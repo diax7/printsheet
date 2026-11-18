@@ -11,7 +11,7 @@
 import { createBottomSheet, type BottomSheet } from '@/editor/bottom-sheet';
 import { closeMenu } from '@/editor/menu';
 import { phoneBar } from '@/editor/phone-bar';
-import { revealOffset, sheetLift } from '@/editor/sheet-maths';
+import { revealOffset, scrollWithoutRoom, sheetLift } from '@/editor/sheet-maths';
 import type { ActionBarDeps } from '@/editor/action-bar';
 import { byId, el, isTyping } from '@/editor/dom';
 import type { Store } from '@/store/store';
@@ -158,6 +158,23 @@ function createSheets(onClose: () => void): Record<SheetName, BottomSheet> {
   };
 }
 
+/**
+ * Takes away the extra scroll room, first bringing the scroll position inside what is left, so
+ * the canvas follows one deliberate scroll instead of whatever the browser does when its content
+ * shrinks.
+ */
+function dropSheetRoom(scroller: HTMLElement): void {
+  const room = Number.parseFloat(scroller.style.getPropertyValue('--sheet-room')) || 0;
+  const top = scrollWithoutRoom(
+    scroller.scrollTop,
+    scroller.scrollHeight,
+    room,
+    scroller.clientHeight,
+  );
+  if (top < scroller.scrollTop) scroller.scrollTop = top;
+  scroller.style.removeProperty('--sheet-room');
+}
+
 /** Scrolls the sheet so the selected design sits above an open bottom sheet. */
 function revealSelection(deps: PhoneShellDeps, sheet: HTMLElement): void {
   const { store, view, scroller } = deps;
@@ -179,8 +196,7 @@ export function mountPhoneShell(deps: PhoneShellDeps): void {
   const { app, store, scroller } = deps;
   // With no sheet open, the extra scroll room for revealing a design goes away.
   const sheets = createSheets(() => {
-    if (!Object.values(sheets).some((s) => s.isOpen()))
-      scroller.style.removeProperty('--sheet-room');
+    if (!Object.values(sheets).some((s) => s.isOpen())) dropSheetRoom(scroller);
   });
   const barElement = el('nav', { class: 'phone-bar', id: 'phone-bar', 'aria-label': 'Tools' });
   app.append(barElement, ...Object.values(sheets).map((s) => s.element));

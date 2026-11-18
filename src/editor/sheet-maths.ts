@@ -34,3 +34,16 @@ export function revealOffset(
   const roomAbove = design.top - (view.top + CLEAR_PX);
   return Math.max(0, Math.min(covered, roomAbove));
 }
+
+/**
+ * Where the sheet's scroll box should be once the extra room an open bottom sheet added is taken
+ * away: unchanged when it still fits, else at the new end.
+ */
+export function scrollWithoutRoom(
+  scrollTop: number,
+  scrollHeight: number,
+  room: number,
+  clientHeight: number,
+): number {
+  return Math.min(scrollTop, Math.max(0, scrollHeight - room - clientHeight));
+}

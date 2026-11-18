@@ -196,6 +196,43 @@ test('opening a sheet over the chosen design scrolls the design above it', async
     .toBeLessThanOrEqual(sheetTop);
 });
 
+test('closing the last sheet takes its scroll room away without the view going stale', async ({
+  page,
+}) => {
+  await addImages(page, ['f-shape.png']);
+  await barButton(page, 'Size').click();
+  const sheetTop = (await sheet(page, 'Size').boundingBox())?.y ?? 0;
+  await sheet(page, 'Size').getByRole('button', { name: 'Close' }).click();
+  await page.locator('#scroller').focus();
+  for (let i = 0; i < 200; i++) {
+    const d = (await designs(page))[0];
+    if (d && (await onScreen(page, d)).bottom > sheetTop + 20) break;
+    await page.keyboard.press('Shift+ArrowDown');
+  }
+  // Opening Size scrolls into the extra room; closing it must bring the view back with it.
+  await barButton(page, 'Size').click();
+  await expect
+    .poll(() => page.locator('#scroller').evaluate((el) => el.scrollTop))
+    .toBeGreaterThan(0);
+  await sheet(page, 'Size').getByRole('button', { name: 'Close' }).click();
+  await expect
+    .poll(() =>
+      page.locator('#scroller').evaluate((el) => el.scrollTop <= el.scrollHeight - el.clientHeight),
+    )
+    .toBe(true);
+  // The canvas follows the scroll: the sheet's top edge is drawn 48 px below the content's top.
+  const view = await page.locator('#scroller').evaluate((el) => {
+    const hook = (
+      window as unknown as {
+        __printsheet: { toClient(a: number, b: number): { x: number; y: number } };
+      }
+    ).__printsheet;
+    const canvasTop = document.getElementById('sheet-canvas')?.getBoundingClientRect().top ?? 0;
+    return { drawnAt: hook.toClient(0, 0).y - canvasTop, expected: 48 - el.scrollTop };
+  });
+  expect(view.drawnAt).toBeCloseTo(view.expected, 0);
+});
+
 test('the controls move into the sheets and back, in their places, never copied', async ({
   page,
 }) => {

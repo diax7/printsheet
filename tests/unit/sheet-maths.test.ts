@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dragCloses, revealOffset, sheetLift } from '@/editor/sheet-maths';
+import { dragCloses, revealOffset, scrollWithoutRoom, sheetLift } from '@/editor/sheet-maths';
 
 describe('sheetLift', () => {
   it('is zero while no keyboard covers the page', () => {
@@ -50,5 +50,20 @@ describe('revealOffset', () => {
   it('keeps the top of a design taller than the room in view', () => {
     // Its top goes to 16 px under the view's top, not above it.
     expect(revealOffset({ top: 300, bottom: 900 }, view)).toBe(224);
+  });
+});
+
+describe('scrollWithoutRoom', () => {
+  // 2000 px of content of which 400 px is the extra room, seen through a 700 px window.
+  it('keeps a scroll position that still fits once the room goes', () => {
+    expect(scrollWithoutRoom(500, 2000, 400, 700)).toBe(500);
+  });
+
+  it('brings a scroll position into the room back to the new end', () => {
+    expect(scrollWithoutRoom(1300, 2000, 400, 700)).toBe(900);
+  });
+
+  it('is zero when the content is shorter than the window', () => {
+    expect(scrollWithoutRoom(200, 900, 400, 700)).toBe(0);
   });
 });
