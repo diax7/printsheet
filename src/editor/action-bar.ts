@@ -255,7 +255,12 @@ function buttonElement(spec: BarButton): HTMLButtonElement {
  * Opens the button's menu, or closes it when it is already open (the button toggles). A bar that
  * sits above the selection opens its menus upward, so they do not cover the design.
  */
-function openFrom(button: HTMLButtonElement, spec: BarButton, keyboard: boolean): void {
+function openFrom(
+  button: HTMLButtonElement,
+  spec: BarButton,
+  keyboard: boolean,
+  scroller: HTMLElement,
+): void {
   if (!spec.menu) return;
   if (isMenuOpenFrom(button)) {
     closeMenu();
@@ -270,6 +275,7 @@ function openFrom(button: HTMLButtonElement, spec: BarButton, keyboard: boolean)
     prefer:
       button.closest<HTMLElement>('.action-bar')?.dataset['side'] === 'above' ? 'above' : 'below',
     returnFocus: button,
+    fallbackFocus: scroller,
     focusFirst: keyboard,
     onClose: () => button.setAttribute('aria-expanded', 'false'),
   });
@@ -320,7 +326,7 @@ function barContents(deps: ActionBarDeps, bar: HTMLElement): { render(): void } 
       ...specsFor(chosen).map((spec) => {
         const button = buttonElement(spec);
         button.addEventListener('click', (event) =>
-          spec.menu ? openFrom(button, spec, event.detail === 0) : spec.run?.(),
+          spec.menu ? openFrom(button, spec, event.detail === 0, deps.scroller) : spec.run?.(),
         );
         return button;
       }),
@@ -462,7 +468,9 @@ function mountRightClick(deps: ActionBarDeps, bar: HTMLElement): void {
       label: 'More actions',
       entries: moreEntries(deps),
       at: { x: event.clientX, y: event.clientY },
+      // On a phone, or with the bar out of view, More is not on screen: focus goes to the sheet.
       returnFocus: more,
+      fallbackFocus: deps.scroller,
       focusFirst: false,
       onClose: () => more?.setAttribute('aria-expanded', 'false'),
     });

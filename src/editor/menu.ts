@@ -30,6 +30,8 @@ export interface MenuOptions {
   at: HTMLElement | { x: number; y: number };
   /** Where Escape puts focus back (the button that opened it). */
   returnFocus: HTMLElement | null;
+  /** Where focus goes instead when `returnFocus` is not on screen (hidden, or a phone layout). */
+  fallbackFocus?: HTMLElement;
   /** The side of the button to open on when both have room (below unless said). */
   prefer?: 'above' | 'below';
   /** Focus the first item at once (opened from the keyboard). */
@@ -109,6 +111,12 @@ function position(menu: HTMLElement, options: MenuOptions): void {
   menu.style.top = `${Math.round(top)}px`;
 }
 
+/** Focus back to the opening button, or to the fallback when that button is not on screen. */
+function giveFocusBack(options: MenuOptions): void {
+  const target = options.returnFocus?.offsetParent ? options.returnFocus : options.fallbackFocus;
+  target?.focus({ preventScroll: true });
+}
+
 /** Moves focus between the items with the arrow keys, Home and End (wrapping around). */
 function moveFocus(menu: HTMLElement, key: string): void {
   const list = items(menu);
@@ -133,7 +141,7 @@ function onKeyDown(event: KeyboardEvent): void {
   const { menu, options } = current;
   if (event.key === 'Escape' || event.key === 'Tab') {
     closeMenu();
-    options.returnFocus?.focus();
+    giveFocusBack(options);
   } else if (MOVE_KEYS.has(event.key)) {
     moveFocus(menu, event.key);
   } else {
@@ -181,7 +189,7 @@ export function closeMenu(): void {
   document.removeEventListener('pointerdown', onPointerDown, true);
   const hadFocus = menu.contains(document.activeElement);
   menu.remove();
-  if (hadFocus) options.returnFocus?.focus();
+  if (hadFocus) giveFocusBack(options);
   options.onClose?.();
 }
 
