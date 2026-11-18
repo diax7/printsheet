@@ -13,7 +13,8 @@ import { closeMenu } from '@/editor/menu';
 import { phoneBar } from '@/editor/phone-bar';
 import { revealOffset } from '@/editor/sheet-maths';
 import type { ActionBarDeps } from '@/editor/action-bar';
-import { el, isTyping } from '@/editor/dom';
+import { byId, el, isTyping } from '@/editor/dom';
+import type { Store } from '@/store/store';
 
 export const PHONE_QUERY = '(max-width: 820px)';
 
@@ -75,6 +76,52 @@ function plannedMoves(sheets: Record<SheetName, BottomSheet>, stage: HTMLElement
   }));
 }
 
+/**
+ * Multi-select on a phone (no Ctrl+click): a box on each row of the design list ticks that design
+ * in or out, and Select all / Select none sits above the list. The boxes are drawn by the panel;
+ * their clicks are caught here, before the list's own handler would choose only that design.
+ */
+function mountDesignChecks(store: Store, into: HTMLElement): { render(): void } {
+  const list = byId('design-list');
+  const all = el('button', { class: 'btn btn-outline', type: 'button', id: 'select-all' });
+  into.append(el('div', { class: 'sheet-group sheet-tools' }, all));
+  const everyId = (): string[] => store.get().sheet.designs.map((d) => d.id);
+  const allChosen = (): boolean => {
+    const { sheet, selection } = store.get();
+    return sheet.designs.length > 0 && selection.length === sheet.designs.length;
+  };
+  all.addEventListener('click', () => store.setSelection(allChosen() ? [] : everyId()));
+  list.addEventListener(
+    'click',
+    (event) => {
+      const box = (event.target as HTMLElement).closest<HTMLInputElement>('.design-check');
+      const id = box?.closest<HTMLElement>('[data-id]')?.dataset['id'];
+      if (!box || !id) return;
+      event.stopPropagation();
+      const current = store.get().selection.filter((s) => s !== id);
+      store.setSelection(box.checked ? [...current, id] : current);
+      // The list was drawn again; keep focus on this design's box.
+      list.querySelector<HTMLElement>(`[data-id="${id}"] .design-check`)?.focus();
+    },
+    { capture: true },
+  );
+  list.addEventListener(
+    'keydown',
+    (event) => {
+      // Space ticks the box (its own click); the list's Enter and Space choose only one design.
+      const onBox = (event.target as HTMLElement).classList.contains('design-check');
+      if (onBox && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
+    },
+    { capture: true },
+  );
+  return {
+    render() {
+      all.textContent = allChosen() ? 'Select none' : 'Select all';
+      all.disabled = store.get().sheet.designs.length === 0;
+    },
+  };
+}
+
 function createSheets(onClose: () => void): Record<SheetName, BottomSheet> {
   return {
     designs: createBottomSheet({ id: 'sheet-designs', title: 'Designs', onClose }),
@@ -110,6 +157,7 @@ export function mountPhoneShell(deps: PhoneShellDeps): void {
   });
   const barElement = el('nav', { class: 'phone-bar', id: 'phone-bar', 'aria-label': 'Tools' });
   app.append(barElement, ...Object.values(sheets).map((s) => s.element));
+  const checks = mountDesignChecks(store, sheets.designs.body);
   const moves = plannedMoves(sheets, deps.stage);
   const query = matchMedia(PHONE_QUERY);
   let phone = false;
@@ -147,6 +195,7 @@ export function mountPhoneShell(deps: PhoneShellDeps): void {
         m.into.append(m.node);
       }
       bar.render();
+      checks.render();
     } else {
       closeSheets();
       bar.clear();
@@ -157,6 +206,7 @@ export function mountPhoneShell(deps: PhoneShellDeps): void {
   store.subscribe((state, previous) => {
     if (!phone) return;
     bar.render();
+    checks.render();
     // A tap on empty canvas deselects: the sheet about the selection goes with it.
     if (state.selection.length === 0 && previous.selection.length > 0) sheets.size.close();
     else if (sheets.size.isOpen()) sheets.size.setTitle(sizeTitle());

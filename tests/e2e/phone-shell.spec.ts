@@ -248,3 +248,41 @@ test('typing a size in the Size sheet changes the design', async ({ page }) => {
   await typeField(page, '#insp-width', '12');
   expect((await designs(page))[0]?.widthMm).toBeCloseTo(120, 6);
 });
+
+test('the Designs sheet builds a multi-selection with row checkboxes and Select all', async ({
+  page,
+}) => {
+  await addImages(page, ['f-shape.png', 'bordered.png', 'ell.png']);
+  await page.keyboard.press('Escape');
+  const ids = (await designs(page)).map((d) => d.id);
+  const names = (await designs(page)).map((d) => d.name);
+  await barButton(page, 'Designs').click();
+  const box = (name: string): Locator =>
+    sheet(page, 'Designs').getByRole('checkbox', { name: `Select ${name}`, exact: true });
+  await box(names[0] ?? '').click();
+  expect((await state(page)).selection).toEqual([ids[0]]);
+  // A second tick adds to the selection instead of replacing it.
+  await box(names[1] ?? '').click();
+  expect((await state(page)).selection).toEqual([ids[0], ids[1]]);
+  await expect.poll(() => barNames(page)).toContain('Lock all');
+  await box(names[0] ?? '').click();
+  expect((await state(page)).selection).toEqual([ids[1]]);
+  // The keyboard ticks a box too, and focus stays on it.
+  await box(names[2] ?? '').focus();
+  await page.keyboard.press('Space');
+  expect((await state(page)).selection).toEqual([ids[1], ids[2]]);
+  await expect(box(names[2] ?? '')).toBeFocused();
+  await sheet(page, 'Designs').getByRole('button', { name: 'Select all' }).click();
+  expect((await state(page)).selection).toHaveLength(3);
+  await sheet(page, 'Designs').getByRole('button', { name: 'Select none' }).click();
+  expect((await state(page)).selection).toEqual([]);
+  // A tap on a row (not its box) still chooses that one design.
+  await sheet(page, 'Designs')
+    .locator('.design-item', { hasText: names[1] ?? '' })
+    .locator('.design-name')
+    .click();
+  expect((await state(page)).selection).toEqual([ids[1]]);
+  // A computer shows no boxes.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.getByRole('checkbox', { name: /^Select / })).toHaveCount(0);
+});

@@ -1329,6 +1329,11 @@ progress {
   gap: 8px;
 }
 
+/* The multi-select boxes of the design list are a phone control (phone-shell.ts). */
+.design-check {
+  display: none;
+}
+
 .phone-btn {
   flex: 1 1 0;
   min-width: 0;
@@ -1397,6 +1402,16 @@ progress {
    */
   .panel-left:not(:has(section)) {
     display: none;
+  }
+  .design-item {
+    grid-template-columns: auto 40px minmax(0, 1fr) auto;
+  }
+  .design-check {
+    display: block;
+    width: 24px;
+    height: 24px;
+    margin: 0;
+    accent-color: var(--accent);
   }
   /* The sheets carry these titles themselves. */
   .designs .group-head,
