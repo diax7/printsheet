@@ -56,6 +56,7 @@ export function createAutosave(
   let timer: number | undefined;
   let chain: Promise<void> = Promise.resolve();
   let saved = true;
+  let lastOk = true;
   let paused = false;
   let mayDelete = false;
   // Only one tab cleans up images; the lock is held for the life of the tab.
@@ -103,6 +104,8 @@ export function createAutosave(
     schedule(sheet, assets, keep) {
       saved = false;
       if (paused) return;
+      // "Saved" must not stay on screen while a newer change waits; a failure message stays up.
+      if (lastOk) onStatus({ ok: true, message: 'Saving…' });
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         chain = chain
@@ -110,9 +113,11 @@ export function createAutosave(
           .then(
             () => {
               saved = true;
+              lastOk = true;
               onStatus({ ok: true, message: 'Saved in this browser' });
             },
             (error: unknown) => {
+              lastOk = false;
               const quota = error instanceof DOMException && error.name === 'QuotaExceededError';
               onStatus({
                 ok: false,
