@@ -325,3 +325,120 @@ test('an open sheet rises above the on-screen keyboard, and the page scrolls bac
   });
   await expect.poll(bottom).toBeCloseTo(resting, 0);
 });
+
+/** Visible, and a tap would land on it (nothing covers it), without the page scrolling. */
+async function reach(page: Page, target: Locator): Promise<void> {
+  await expect(target).toBeVisible();
+  await target.click({ trial: true });
+  expect(await page.evaluate(() => scrollY)).toBe(0);
+}
+
+test('every PC control has a path on the phone (the action inventory)', async ({ page }) => {
+  await addImages(page, ['f-shape.png', 'bordered.png', 'opaque.png']);
+  await page.keyboard.press('Escape');
+  const menu = (name: string): Locator =>
+    page.getByRole('menu').getByRole('menuitem', { name, exact: true });
+
+  // Undo, Redo and Export: the top bar.
+  await reach(page, page.locator('#undo'));
+  await page.locator('#undo').click();
+  await reach(page, page.locator('#redo'));
+  await page.locator('#redo').click();
+  await expect.poll(async () => (await designs(page)).length).toBe(3);
+  await reach(page, page.locator('#export'));
+
+  // Add images and Arrange (all): the bottom bar with nothing selected.
+  await reach(page, barButton(page, 'Add'));
+  const [chooser] = await Promise.all([
+    page.waitForEvent('filechooser'),
+    barButton(page, 'Add').click(),
+  ]);
+  expect(chooser.isMultiple()).toBe(true);
+  await reach(page, barButton(page, 'Arrange'));
+
+  // New, Open, Save, zoom, Fit, background, custom colour, grid: More.
+  await barButton(page, 'More').click();
+  for (const selector of [
+    '#new-sheet',
+    '#open-project',
+    '#save-project',
+    '#zoom-in',
+    '#zoom-out',
+    '#zoom-value',
+    '#zoom-fit',
+    '[data-bg="white"]',
+    '.swatch-custom',
+    '#grid-toggle',
+    '#about',
+  ])
+    await reach(page, page.locator(selector));
+  await page.keyboard.press('Escape');
+
+  // Width preset and its menu, width, gap, gap measured between, layout, length: Sheet.
+  await barButton(page, 'Sheet').click();
+  for (const selector of [
+    '#preset',
+    '#preset-menu',
+    '#sheet-width',
+    '#gap',
+    '[data-spacing="shape"]',
+    '[data-length="fixed"]',
+    '[data-layout="split"]',
+  ])
+    await reach(page, page.locator(selector));
+  await page.locator('[data-length="fixed"]').click();
+  await reach(page, page.locator('#fixed-length'));
+  await page.locator('[data-length="auto"]').click();
+  await page.locator('[data-layout="split"]').click();
+  await reach(page, page.locator('#page-length'));
+  await reach(page, page.locator('[data-last-page="full"]'));
+  await page.locator('[data-layout="single"]').click();
+  await page.keyboard.press('Escape');
+
+  // The design list, choosing, ticking several, Select all: Designs.
+  await barButton(page, 'Designs').click();
+  await reach(page, page.locator('.design-item').first());
+  await reach(page, page.locator('.design-check').first());
+  await reach(page, page.locator('#select-all'));
+  await page.locator('.design-item', { hasText: 'opaque' }).locator('.design-name').click();
+  await page.keyboard.press('Escape');
+
+  // One design: Duplicate, Delete, Lock, Rotate in the bar; flip, layer order, copies in More.
+  for (const name of ['Duplicate', 'Delete', 'Lock', 'Rotate', 'Deselect'])
+    await reach(page, barButton(page, name));
+  await barButton(page, 'More').click();
+  for (const name of [
+    'Flip horizontally',
+    'Flip vertically',
+    'Bring forward',
+    'Send backward',
+    'Bring to front',
+    'Send to back',
+    'Add copies…',
+  ])
+    await reach(page, menu(name));
+  await page.keyboard.press('Escape');
+
+  // Size, keep proportions, angle, name, warnings, Move onto the sheet: Size.
+  await barButton(page, 'Size').click();
+  for (const selector of ['#insp-name', '#insp-width', '#insp-ratio', '#insp-angle', '.issues'])
+    await reach(page, page.locator(selector));
+  await typeField(page, '#insp-width', '70');
+  await reach(page, page.getByRole('button', { name: 'Move onto the sheet' }));
+  await page.keyboard.press('Escape');
+
+  // Several: Align and Distribute; Arrange selection and allow turning through More.
+  await page.keyboard.press('Control+a');
+  for (const name of ['Duplicate', 'Delete', 'Lock all', 'Deselect'])
+    await reach(page, barButton(page, name));
+  await barButton(page, 'Align').click();
+  for (const name of ['Align left', 'Centre vertically', 'Distribute horizontally'])
+    await reach(page, menu(name));
+  await page.keyboard.press('Escape');
+  await barButton(page, 'More').click();
+  await reach(page, menu('Arrange selection'));
+  await menu('More options…').click();
+  await expect(sheet(page, 'Selected designs')).toBeVisible();
+  await reach(page, page.getByRole('checkbox', { name: 'Allow quarter turns to save film' }));
+  await reach(page, page.getByRole('button', { name: 'Distribute vertically' }));
+});
