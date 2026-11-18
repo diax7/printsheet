@@ -490,3 +490,48 @@ test('every PC control has a path on the phone (the action inventory)', async ({
   await reach(page, page.getByRole('checkbox', { name: 'Allow quarter turns to save film' }));
   await reach(page, page.getByRole('button', { name: 'Distribute vertically' }));
 });
+
+test('row boxes, background swatches and the custom colour take a 44 px finger', async ({
+  page,
+}) => {
+  const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+  test.skip(!coarse, 'this browser does not report a coarse pointer for touch emulation');
+  await addImages(page, ['f-shape.png', 'bordered.png']);
+  await barButton(page, 'Deselect').click();
+  const [a, b] = await designs(page);
+  if (!a || !b) throw new Error('missing designs');
+
+  await barButton(page, 'Designs').click();
+  const hitArea = (name: string): Locator =>
+    sheet(page, 'Designs').locator('.design-item', { hasText: name }).locator('.design-check-hit');
+  for (const name of [a.name, b.name]) {
+    const box = await hitArea(name).boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(44);
+    expect(box?.height).toBeGreaterThanOrEqual(44);
+  }
+  // A tap near a box, not on it, still ticks it, and keeps the designs already ticked.
+  await sheet(page, 'Designs')
+    .getByRole('checkbox', { name: `Select ${a.name}` })
+    .click();
+  const box = await hitArea(b.name).boundingBox();
+  if (!box) throw new Error('no hit area');
+  // A mouse click lands exactly on the label's edge (a touch tap there would be moved onto the
+  // box itself by Chromium's touch adjustment, which hides the label path).
+  await page.mouse.click(box.x + 4, box.y + 4);
+  expect((await state(page)).selection).toEqual([a.id, b.id]);
+  await sheet(page, 'Designs').getByRole('button', { name: 'Close' }).click();
+
+  // More with nothing selected is the sheet with the view controls.
+  await barButton(page, 'Deselect').click();
+  await barButton(page, 'More').click();
+  for (const selector of [
+    '[data-bg="transparent"]',
+    '[data-bg="white"]',
+    '[data-bg="black"]',
+    '.swatch-custom',
+  ]) {
+    const swatch = await sheet(page, 'More').locator(selector).boundingBox();
+    expect(swatch?.width, selector).toBeGreaterThanOrEqual(44);
+    expect(swatch?.height, selector).toBeGreaterThanOrEqual(44);
+  }
+});

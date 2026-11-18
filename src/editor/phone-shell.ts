@@ -94,10 +94,14 @@ function mountDesignChecks(store: Store, into: HTMLElement): { render(): void } 
   list.addEventListener(
     'click',
     (event) => {
-      const box = (event.target as HTMLElement).closest<HTMLInputElement>('.design-check');
-      const id = box?.closest<HTMLElement>('[data-id]')?.dataset['id'];
+      const hit = (event.target as HTMLElement).closest('.design-check-hit');
+      const box = hit?.querySelector<HTMLInputElement>('.design-check');
+      const id = hit?.closest<HTMLElement>('[data-id]')?.dataset['id'];
       if (!box || !id) return;
+      // Never the list's own click, which would choose only this design.
       event.stopPropagation();
+      // A tap on the label around the box: the browser follows it with a click on the box.
+      if (event.target !== box) return;
       const current = store.get().selection.filter((s) => s !== id);
       store.setSelection(box.checked ? [...current, id] : current);
       // The list was drawn again; keep focus on this design's box.

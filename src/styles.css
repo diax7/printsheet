@@ -1330,7 +1330,7 @@ progress {
 }
 
 /* The multi-select boxes of the design list are a phone control (phone-shell.ts). */
-.design-check {
+.design-check-hit {
   display: none;
 }
 
@@ -1405,6 +1405,14 @@ progress {
   }
   .design-item {
     grid-template-columns: auto 40px minmax(0, 1fr) auto;
+  }
+  .design-check-hit {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin: -4px -6px -4px -8px;
+    cursor: pointer;
   }
   .design-check {
     display: block;
@@ -1500,6 +1508,11 @@ progress {
   #about {
     min-width: 44px;
     min-height: 44px;
+  }
+  /* The background swatches in the phone's More sheet. */
+  .sheet-tools .swatch {
+    width: 44px;
+    height: 44px;
   }
   /* 16 px or more, so iPhone Safari does not zoom in when a field gets focus. */
   input,
