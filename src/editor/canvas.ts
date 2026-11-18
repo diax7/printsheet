@@ -79,6 +79,8 @@ export interface CanvasView {
   touchLandsOnSelection(clientX: number, clientY: number): boolean;
   /** Calls off the running Fabric gesture without saving its result (a drag became a pinch). */
   cancelGesture(): void;
+  /** Before a new touch: ends, unsaved, anything a lost touch left behind, and redraws. */
+  settleGesture(): void;
   /** Scroll the sheet by screen pixels. */
   panBy(dx: number, dy: number): void;
   /** While panning, Fabric finds no targets and draws no selection box. */
@@ -690,6 +692,7 @@ export function mountCanvas(
     touchLandsOnSelection: (clientX, clientY) =>
       touchLandsOnSelection(canvas, canvasEl, store, { x: clientX, y: clientY }),
     cancelGesture: () => guard.cancel(),
+    settleGesture: () => guard.settle(),
     panBy(dx, dy) {
       scroller.scrollLeft += dx;
       scroller.scrollTop += dy;

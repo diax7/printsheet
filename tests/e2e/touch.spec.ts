@@ -401,3 +401,35 @@ test('touch events first: the chosen design moves on two drags in a row', async 
   const [twice] = await designs(page);
   expect((twice?.xMm ?? 0) - once.xMm).toBeGreaterThan(15);
 });
+
+test('a drag cut off by the browser leaves the design where it was, and the next drag works', async ({
+  page,
+}) => {
+  const d = await oneBigDesign(page);
+  await tapOn(page, d);
+  const from = await toClient(page, d.xMm, d.yMm);
+  const cdp = await page.context().newCDPSession(page);
+  await touch(cdp, 'touchStart', [from]);
+  for (let i = 1; i <= 4; i++) await touch(cdp, 'touchMove', [{ x: from.x + i * 10, y: from.y }]);
+  await touch(cdp, 'touchCancel', []);
+  // The store did not change, and the design is drawn where the store has it.
+  await expect.poll(async () => (await designs(page))[0]).toEqual(d);
+  await expect
+    .poll(async () => {
+      const corners = await page.evaluate(
+        (id) =>
+          (
+            window as unknown as { __printsheet: { objectCorners(i: string): Spot[] } }
+          ).__printsheet.objectCorners(id),
+        d.id,
+      );
+      return Math.min(...corners.map((c) => c.x));
+    })
+    .toBeCloseTo(footprint(d).minX, 3);
+  // A normal drag afterwards moves it, as one undo step.
+  await drag(page, from, { x: from.x + 40, y: from.y + 60 });
+  const [moved] = await designs(page);
+  expect((moved?.xMm ?? 0) - d.xMm).toBeGreaterThan(20);
+  await page.locator('#undo').click();
+  expect((await designs(page))[0]).toEqual(d);
+});

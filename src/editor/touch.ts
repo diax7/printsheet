@@ -52,7 +52,7 @@ interface Gesture {
   done: boolean;
   /** The sheet point (mm) under the fingers' midpoint when the pinch began, kept under it. */
   pinch: { distance: number; zoom: number; anchor: Spot } | null;
-  /** A second finger turned Fabric's drag into a pinch. */
+  /** A second finger (or a cancelled touch) called Fabric's drag off. */
   fabricCalledOff: boolean;
   timer: number;
   /** Where and when the first finger landed, so its second event does not start again. */
@@ -133,6 +133,8 @@ function begin(ctx: Ctx, at: Spot): void {
   if (sameFinger(ctx.g, at)) return;
   reset(ctx);
   const { view, scroller } = ctx.deps;
+  // Anything a lost touch left behind (a drag never ended) goes first, unsaved.
+  view.settleGesture();
   const g = ctx.g;
   g.began = { ...at, time: performance.now() };
   if (view.touchLandsOnSelection(at.x, at.y)) {
@@ -241,7 +243,41 @@ function watchFingers(ctx: Ctx): void {
     capture,
   );
   surface.addEventListener('pointerup', (event) => lift(ctx, event), capture);
-  surface.addEventListener('pointercancel', () => reset(ctx), capture);
+  surface.addEventListener(
+    'pointercancel',
+    (event) => {
+      if (event.pointerType === 'touch') abandon(ctx, event.target, spotOf(event));
+    },
+    capture,
+  );
+}
+
+/**
+ * Fabric listens for no cancelled touches: hand it the end of its touch instead, so it ends its
+ * transform (unsaved, as the gesture was called off) and forgets the finger.
+ */
+function endFabricTouch(target: EventTarget | null, at: Spot): void {
+  if (!(target instanceof Element) || typeof Touch === 'undefined') return;
+  const finger = new Touch({ identifier: 0, target, clientX: at.x, clientY: at.y });
+  target.dispatchEvent(
+    new TouchEvent('touchend', {
+      bubbles: true,
+      cancelable: true,
+      touches: [],
+      targetTouches: [],
+      changedTouches: [finger],
+    }),
+  );
+}
+
+/** The browser cut the touch off: a Fabric drag goes back to where the store has it. */
+function abandon(ctx: Ctx, target: EventTarget | null, at: Spot): void {
+  if (ctx.g.owner === 'fabric') {
+    ctx.deps.view.cancelGesture();
+    ctx.g.fabricCalledOff = true;
+    endFabricTouch(target, at);
+  }
+  reset(ctx);
 }
 
 const touchSpot = (event: TouchEvent): Spot => {
@@ -255,6 +291,7 @@ function guardFabric(ctx: Ctx): void {
     ctx.deps.surface.addEventListener(
       type,
       (event) => {
+        if (type === 'touchcancel') return abandon(ctx, event.target, touchSpot(event));
         // The touch came before its pointer event: decide who owns it now, before Fabric sees it.
         if (type === 'touchstart' && ctx.g.fingers.size === 0) begin(ctx, touchSpot(event));
         if (!keptFromFabric(ctx.g, event)) return;
