@@ -52,7 +52,8 @@ function summaryText(
 function notesText(sheet: Sheet, opts: ExportOptions): string {
   const notes = ['The background is always transparent, so only your designs are printed.'];
   const content = contentLengthMm(sheet.designs);
-  if (sheet.settings.lengthMode === 'fixed' && content > sheet.settings.fixedLengthMm) {
+  const { layout, lengthMode, fixedLengthMm } = sheet.settings;
+  if (layout === 'single' && lengthMode === 'fixed' && content > fixedLengthMm) {
     notes.push(`Designs go past the fixed length, so the file is ${formatCm(content)} cm long.`);
   }
   if (opts.format === 'pdf' && opts.color === 'cmyk') {

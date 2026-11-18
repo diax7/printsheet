@@ -887,6 +887,19 @@ input[aria-invalid='true'] {
   background: #7d1f19;
 }
 
+.toast .toast-action {
+  margin-inline-start: auto;
+  opacity: 1;
+  font: inherit;
+  font-weight: 600;
+  text-decoration: underline;
+  white-space: nowrap;
+}
+
+.toast .toast-action + button {
+  margin-inline-start: 0;
+}
+
 .toast button {
   margin-inline-start: auto;
   background: none;

@@ -17,6 +17,7 @@ import {
   type UseStore,
 } from 'idb-keyval';
 import { validateSheetLenient } from '@/model/validate';
+import { formatVersion } from '@/store/project-file';
 import type { ImageAsset, Sheet } from '@/model/types';
 
 const DB = 'printsheet';
@@ -90,7 +91,7 @@ export function createAutosave(
         ]);
     }
     if (fresh.length) await setMany(fresh, store());
-    await set(SHEET_KEY, { version: 1, sheet }, store());
+    await set(SHEET_KEY, { version: formatVersion(sheet), sheet }, store());
     if (!mayDelete) return;
     const stale = [...stored].filter(
       (k) => k.startsWith(ASSET_PREFIX) && !keep.has(k.slice(ASSET_PREFIX.length)),

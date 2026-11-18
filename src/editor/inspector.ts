@@ -7,7 +7,8 @@
  * cannot be deleted until it is unlocked.
  */
 import { align, distribute, type AlignEdge } from '@/model/align';
-import { autoArrange, MAX_COPIES } from '@/model/arrange';
+import { autoArrange, moveOntoSheets, MAX_COPIES } from '@/model/arrange';
+import { offSheetReason } from '@/model/pages';
 import { findIssues, type Issue } from '@/model/checks';
 import { dpiLevel, effectiveDpi, unionFootprint } from '@/model/geometry';
 import {
@@ -198,6 +199,17 @@ function summarySection(ctx: Ctx, d: Design, issues: Issue[]): HTMLElement {
           'arrange',
           'Move onto the sheet',
           () => ctx.commit(moveOntoSheet(ctx.store.get().sheet, [d.id])),
+          'btn btn-primary-soft',
+          d.locked,
+        )
+      : null,
+    // Only a design across a split can be moved onto a sheet; one longer than a sheet cannot.
+    offSheetReason(d, ctx.store.get().sheet.settings) === 'crossing' &&
+      ctx.store.get().sheet.settings.layout === 'split'
+      ? textButton(
+          'arrange',
+          'Move onto a sheet',
+          () => ctx.commit(moveOntoSheets(ctx.store.get().sheet, [d.id])),
           'btn btn-primary-soft',
           d.locked,
         )

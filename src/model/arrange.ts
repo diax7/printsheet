@@ -4,9 +4,10 @@
  * Footprint boxes are compared, which is conservative for rotated designs (never closer than the
  * gap). Designs not being arranged (locked or unselected) are fixed obstacles.
  */
-import { contentLengthMm, footprint, type Box } from '@/model/geometry';
+import { footprint, type Box } from '@/model/geometry';
 import { normalizeAngle } from '@/model/ops';
 import { Packer } from '@/model/packer';
+import { bandsFor, filmLengthMm, offSheetReason } from '@/model/pages';
 import type { Design, Sheet } from '@/model/types';
 
 export interface ArrangeOptions {
@@ -42,7 +43,7 @@ function fill(
   rotate: boolean,
 ): Design[] {
   const { sheetWidthMm: width, gapMm: gap } = sheet.settings;
-  const packer = new Packer(width, gap, fixed.map(footprint));
+  const packer = new Packer(width, gap, fixed.map(footprint), bandsFor(sheet.settings));
   let lowest = Math.max(0, ...fixed.map((d) => footprint(d).maxY + gap));
   const order = items
     .map((d, index) => ({ d, index, size: sizeOf(d) }))
@@ -98,11 +99,16 @@ export function autoArrange(
 
   const candidates = [fill(moving, fixed, sheet, false)];
   if (options.allowRotate) candidates.push(fill(moving, fixed, sheet, true));
-  // Fitting inside the width matters more than length: a short layout that leaves a design
-  // hanging off the edge is not a valid print.
+  // Fitting matters more than length: a short layout that leaves a design hanging off the edge,
+  // or on no sheet of a split job, is not a valid print.
   const overflowOf = (placed: Design[]): number =>
-    placed.filter((d) => footprint(d).maxX > sheet.settings.sheetWidthMm + EPS).length;
-  const lengthOf = (placed: Design[]): number => contentLengthMm([...fixed, ...placed]);
+    placed.filter(
+      (d) =>
+        footprint(d).maxX > sheet.settings.sheetWidthMm + EPS ||
+        (sheet.settings.layout === 'split' && offSheetReason(d, sheet.settings) !== null),
+    ).length;
+  const lengthOf = (placed: Design[]): number =>
+    filmLengthMm({ ...sheet, designs: [...fixed, ...placed] });
   const better = (a: Design[], b: Design[]): Design[] => {
     const overflow = overflowOf(b) - overflowOf(a);
     if (overflow !== 0) return overflow < 0 ? b : a;
@@ -133,4 +139,20 @@ export function placeCopies(
     sheet: { ...sheet, designs: [...sheet.designs, ...placed] },
     newIds: placed.map((d) => d.id),
   };
+}
+
+/**
+ * Moves the given designs that are on no sheet of a split job (across a split) into the first
+ * free spots, leaving everything else where it is. The one-click fix after splitting a layout
+ * placed by hand. Locked designs stay put.
+ */
+export function moveOntoSheets(sheet: Sheet, ids: readonly string[]): Sheet {
+  const wanted = new Set(ids);
+  const isMoving = (d: Design): boolean =>
+    wanted.has(d.id) && !d.locked && offSheetReason(d, sheet.settings) !== null;
+  const moving = sheet.designs.filter(isMoving);
+  if (moving.length === 0) return sheet;
+  const fixed = sheet.designs.filter((d) => !isMoving(d));
+  const byId = new Map(fill(moving, fixed, sheet, false).map((d) => [d.id, d]));
+  return { ...sheet, designs: sheet.designs.map((d) => byId.get(d.id) ?? d) };
 }
