@@ -156,9 +156,19 @@ function alignEntries(store: Store, ids: string[]): MenuEntry[] {
     ['middle', 'align-middle', 'Centre vertically'],
     ['bottom', 'align-bottom', 'Align bottom'],
   ];
+  // Distributing needs a design between two others; the tooltip says so only when it is off.
   const fewer = ids.length < 3;
-  const spread = (axis: 'horizontal' | 'vertical'): void =>
-    store.commit(distribute(store.get().sheet, ids, axis));
+  const distributeEntry = (
+    label: string,
+    axis: 'horizontal' | 'vertical',
+    iconName: string,
+  ): MenuEntry => ({
+    label,
+    icon: iconName,
+    disabled: fewer,
+    ...(fewer ? { title: 'Needs 3 or more designs' } : {}),
+    run: () => store.commit(distribute(store.get().sheet, ids, axis)),
+  });
   return [
     ...edges.map(([edge, iconName, label]) => ({
       label,
@@ -166,20 +176,8 @@ function alignEntries(store: Store, ids: string[]): MenuEntry[] {
       run: () => store.commit(align(store.get().sheet, ids, edge)),
     })),
     SEPARATOR,
-    {
-      label: 'Distribute horizontally',
-      icon: 'distribute-h',
-      disabled: fewer,
-      title: 'Needs 3 or more designs',
-      run: () => spread('horizontal'),
-    },
-    {
-      label: 'Distribute vertically',
-      icon: 'distribute-v',
-      disabled: fewer,
-      title: 'Needs 3 or more designs',
-      run: () => spread('vertical'),
-    },
+    distributeEntry('Distribute horizontally', 'horizontal', 'distribute-h'),
+    distributeEntry('Distribute vertically', 'vertical', 'distribute-v'),
   ];
 }
 

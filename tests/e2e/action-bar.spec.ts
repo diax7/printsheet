@@ -66,6 +66,10 @@ async function barBox(
   return box;
 }
 
+/** The designs from left to right on the sheet. */
+const byLeft = (list: Design[]): Design[] =>
+  list.toSorted((a, b) => footprint(a).minX - footprint(b).minX);
+
 let errors: string[] = [];
 test.beforeEach(async ({ page }) => {
   errors = collectErrors(page);
@@ -292,6 +296,27 @@ test('several selected: Lock all, Align, Duplicate, Delete and Arrange selection
   });
 });
 
+test('Align menu: Distribute spaces three designs evenly', async ({ page }) => {
+  await addImages(page, ['f-shape.png', 'bordered.png', 'ell.png']);
+  const middle = byLeft(await designs(page))[1];
+  if (!middle) throw new Error('missing designs');
+  // Make the gaps unequal first.
+  await selectInList(page, middle.name);
+  await page.locator('#scroller').focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('Control+a');
+  await barButton(page, 'Align').click();
+  await expect(menuItem(page, 'Distribute horizontally')).not.toHaveAttribute('title');
+  await menuItem(page, 'Distribute horizontally').click();
+  const [a, b, c] = byLeft(await designs(page)).map(footprint);
+  if (!a || !b || !c) throw new Error('missing designs');
+  expect(b.minX - a.maxX).toBeCloseTo(c.minX - b.maxX, 6);
+  expect((await designs(page)).find((d) => d.id === middle.id)?.xMm).not.toBeCloseTo(
+    middle.xMm + 3,
+    6,
+  );
+});
+
 test('right-click on a design selects it and opens More; elsewhere the browser keeps it', async ({
   page,
 }) => {
@@ -492,4 +517,19 @@ test('every top-bar control stays in reach from 821 to 1440 px wide', async ({ p
     expect(clipped, `${width} px`).toBeLessThanOrEqual(0);
     await expect(page.locator('#export'), `${width} px`).toBeInViewport({ ratio: 1 });
   }
+});
+
+test.describe('with a touch screen in the PC layout', () => {
+  test.use({ viewport: { width: 1280, height: 800 }, hasTouch: true, isMobile: true });
+
+  test('the bar and its menu get 44 px targets', async ({ page }) => {
+    const coarse = await page.evaluate(() => matchMedia('(pointer: coarse)').matches);
+    test.skip(!coarse, 'this browser does not report a coarse pointer for touch emulation');
+    await addImages(page, ['f-shape.png']);
+    const button = await barButton(page, 'Duplicate').boundingBox();
+    expect(button?.height).toBeGreaterThanOrEqual(44);
+    await barButton(page, 'More').click();
+    const item = await menuItem(page, 'Flip vertically').boundingBox();
+    expect(item?.height).toBeGreaterThanOrEqual(44);
+  });
 });
