@@ -1203,7 +1203,7 @@ progress {
  * app's name and "of film", then the names of Add images and Arrange (their icons and tooltips
  * stay, and screen readers still hear the names).
  */
-@media (min-width: 821px) and (max-width: 1280px) {
+@media (min-width: 821px) and (max-width: 1260px) {
   .topbar {
     gap: 8px;
   }
@@ -1261,6 +1261,14 @@ progress {
   }
   .topbar-end {
     margin-inline-start: auto;
+  }
+  /*
+   * Until the phone layout of phase 2, the first row keeps its old size: the logo without the
+   * name, and no film chip (the panel right below shows the film length).
+   */
+  .brand span,
+  .top-film {
+    display: none;
   }
   /* With nothing selected the right panel only holds desktop help and keyboard shortcuts. */
   .panel-right:has(> .inspector-empty) {

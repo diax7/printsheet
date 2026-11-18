@@ -104,3 +104,14 @@ test('the "Nothing selected" help and shortcuts are not shown on a phone', async
   await page.locator('.design-item').first().click();
   await expect(page.locator('#insp-width')).toBeVisible();
 });
+
+test('the File menu, Arrange and Export share the first row of the top bar', async ({ page }) => {
+  const middles = await Promise.all(
+    ['#file-menu', '#arrange', '#export'].map(async (id) => {
+      const box = await page.locator(id).boundingBox();
+      return box ? box.y + box.height / 2 : NaN;
+    }),
+  );
+  for (const middle of middles) expect(middle).toBeCloseTo(middles[0] ?? NaN, 0);
+  await expect(page.locator('#action-bar')).toBeHidden();
+});

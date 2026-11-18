@@ -484,7 +484,7 @@ test('at 1440 px the file buttons sit in the bar and the film length is in sight
 });
 
 test('every top-bar control stays in reach from 821 to 1440 px wide', async ({ page }) => {
-  for (const width of [1440, 1280, 1101, 1100, 1000, 900, 821]) {
+  for (const width of [1440, 1261, 1260, 1101, 1100, 1000, 900, 821]) {
     await page.setViewportSize({ width, height: 800 });
     const clipped = await page
       .locator('.topbar .toolbar')
