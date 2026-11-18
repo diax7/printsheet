@@ -35,6 +35,7 @@ import { safeFileName } from '@/editor/export-dialog';
 import { Packer } from '@/model/packer';
 import { bandsFor, fallbackTop } from '@/model/pages';
 import { mountLayoutControls } from '@/editor/layout-controls';
+import { mountActionBar } from '@/editor/action-bar';
 
 const emptySheet = (settings = DEFAULT_SETTINGS): Sheet => ({
   designs: [],
@@ -99,6 +100,14 @@ const inspector = mountInspector(
   (v) => setPrefs({ ...prefs, allowRotate: v }),
   (ids) => void arrange.run(ids),
 );
+mountActionBar({
+  store,
+  view: canvasView,
+  overlay: byId('stage-overlay'),
+  scroller: byId('scroller'),
+  surface: byId('viewport'),
+  arrange: (ids) => void arrange.run(ids),
+});
 const rulerTop = byId<HTMLCanvasElement>('ruler-top');
 const rulerLeft = byId<HTMLCanvasElement>('ruler-left');
 canvasView.onViewChange(() =>

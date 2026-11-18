@@ -16,6 +16,7 @@ import {
   ActiveSelection,
   Canvas,
   FabricImage,
+  Intersection,
   Point,
   util,
   type FabricObject,
@@ -27,6 +28,7 @@ import { drawMat, drawSheets, viewLengthMm } from '@/editor/film';
 import { normalizeAngle, updateDesigns } from '@/model/ops';
 import { formatCm } from '@/model/units';
 import type { Design, Sheet } from '@/model/types';
+import type { Rect } from '@/editor/bar-placement';
 import { loadPreview, readyPreview } from '@/image/previews';
 import type { Store } from '@/store/store';
 import type { Prefs } from '@/prefs';
@@ -43,6 +45,17 @@ interface DesignObject extends FabricImage {
   designId?: string;
 }
 
+/** Where a selection is on the page, in client pixels. */
+export interface ScreenBox {
+  /** The designs' own box. */
+  box: Rect;
+  /** The box grown to take in the visible handles (the rotate handle can stick out). */
+  reach: Rect;
+}
+
+/** Space + drag panning: off, waiting for the mouse (grab cursor), or panning. */
+export type PanMode = 'off' | 'ready' | 'panning';
+
 export interface CanvasView {
   zoom(): number;
   setZoom(zoom: number, anchor?: { x: number; y: number }): void;
@@ -54,6 +67,18 @@ export interface CanvasView {
   onViewChange(fn: () => void): void;
   /** The viewport transform (screen px from scene mm), read by the rulers. */
   transform(): TMat2D;
+  /** Where these designs are on the page (client px), or null when none of them exists. */
+  screenBox(ids: readonly string[]): ScreenBox | null;
+  /** The id of the topmost design under a page point, or null over empty sheet or mat. */
+  targetAt(clientX: number, clientY: number): string | null;
+  /** Scroll the sheet by screen pixels. */
+  panBy(dx: number, dy: number): void;
+  /** While panning, Fabric finds no targets and draws no selection box. */
+  setPanMode(mode: PanMode): void;
+  /** Called after every frame Fabric draws. */
+  onRender(fn: () => void): void;
+  /** Called when a drag, scale or rotate starts (true) and when the mouse is let go (false). */
+  onGesture(fn: (active: boolean) => void): void;
 }
 
 interface Guide {
@@ -84,6 +109,31 @@ function sceneBox(obj: FabricObject): Box {
     maxX: Math.max(...pts.map((p) => p.x)),
     maxY: Math.max(...pts.map((p) => p.y)),
   };
+}
+
+function bounds(points: ReadonlyArray<{ x: number; y: number }>): Rect {
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  return {
+    left: Math.min(...xs),
+    top: Math.min(...ys),
+    right: Math.max(...xs),
+    bottom: Math.max(...ys),
+  };
+}
+
+/** The box grown by the object's visible handles (Fabric gives them relative to the canvas). */
+function withHandles(box: Rect, obj: FabricObject, offset: { x: number; y: number }): Rect {
+  const radius = obj.cornerSize / 2;
+  const reach = { ...box };
+  for (const [key, c] of Object.entries(obj.oCoords)) {
+    if (!obj.isControlVisible(key)) continue;
+    reach.left = Math.min(reach.left, offset.x + c.x - radius);
+    reach.top = Math.min(reach.top, offset.y + c.y - radius);
+    reach.right = Math.max(reach.right, offset.x + c.x + radius);
+    reach.bottom = Math.max(reach.bottom, offset.y + c.y + radius);
+  }
+  return reach;
 }
 
 /** A hatched red square shown where an image could not be drawn on screen. */
@@ -132,6 +182,8 @@ export function mountCanvas(
     // On a phone a finger swipe must scroll the sheet (else only its first screenful can be
     // seen). Swipes on the mat or on an unselected design scroll; a selected design still drags.
     allowTouchScrolling: true,
+    // The browser's own menu stays on empty canvas; over a design the action bar opens its menu.
+    stopContextMenu: false,
   });
   canvas.fireMiddleClick = false;
 
@@ -142,6 +194,9 @@ export function mountCanvas(
   let guides: Guide[] = [];
   const zoomListeners: Array<(z: number) => void> = [];
   const viewListeners: Array<() => void> = [];
+  const renderListeners: Array<() => void> = [];
+  const gestureListeners: Array<(active: boolean) => void> = [];
+  let gestureActive = false;
 
   const scale = (): number => zoom * PX_PER_MM;
 
@@ -423,7 +478,15 @@ export function mountCanvas(
     if (patches?.size)
       queueMicrotask(() => store.commit(updateDesigns(store.get().sheet, patches)));
   });
+  const setGesture = (active: boolean): void => {
+    if (gestureActive === active) return;
+    gestureActive = active;
+    for (const fn of gestureListeners) fn(active);
+  };
+  for (const name of ['object:moving', 'object:scaling', 'object:rotating'] as const)
+    canvas.on(name, () => setGesture(true));
   canvas.on('mouse:up', () => {
+    setGesture(false);
     if (guides.length) {
       guides = [];
       canvas.requestRenderAll();
@@ -525,7 +588,10 @@ export function mountCanvas(
   }
 
   canvas.on('before:render', ({ ctx }) => drawBackground(ctx));
-  canvas.on('after:render', ({ ctx }) => drawOverlay(ctx));
+  canvas.on('after:render', ({ ctx }) => {
+    drawOverlay(ctx);
+    for (const fn of renderListeners) fn();
+  });
 
   /* ---------- Zoom and scroll ---------- */
 
@@ -614,5 +680,45 @@ export function mountCanvas(
     onZoomChange: (fn) => zoomListeners.push(fn),
     onViewChange: (fn) => viewListeners.push(fn),
     transform: () => canvas.viewportTransform,
+    screenBox(ids) {
+      const chosen = store.get().sheet.designs.filter((d) => ids.includes(d.id));
+      if (chosen.length === 0) return null;
+      const v = canvas.viewportTransform;
+      const rect = canvasEl.getBoundingClientRect();
+      const box = bounds(
+        chosen
+          .flatMap(corners)
+          .map((p) => ({ x: rect.left + p.x * v[0] + v[4], y: rect.top + p.y * v[3] + v[5] })),
+      );
+      const active = canvas.getActiveObject();
+      if (!active?.hasControls || !sameSet(activeIds(), ids)) return { box, reach: box };
+      return { box, reach: withHandles(box, active, { x: rect.left, y: rect.top }) };
+    },
+    targetAt(clientX, clientY) {
+      const v = canvas.viewportTransform;
+      const rect = canvasEl.getBoundingClientRect();
+      const point = new Point(
+        (clientX - rect.left - v[4]) / v[0],
+        (clientY - rect.top - v[5]) / v[3],
+      );
+      const inside = (d: Design): boolean =>
+        Intersection.isPointInPolygon(
+          point,
+          corners(d).map((c) => new Point(c.x, c.y)),
+        );
+      return store.get().sheet.designs.findLast(inside)?.id ?? null;
+    },
+    panBy(dx, dy) {
+      scroller.scrollLeft += dx;
+      scroller.scrollTop += dy;
+    },
+    setPanMode(mode) {
+      canvas.skipTargetFind = mode !== 'off';
+      canvas.selection = mode === 'off';
+      canvas.defaultCursor = { off: 'default', ready: 'grab', panning: 'grabbing' }[mode];
+      canvas.setCursor(canvas.defaultCursor);
+    },
+    onRender: (fn) => renderListeners.push(fn),
+    onGesture: (fn) => gestureListeners.push(fn),
   };
 }
