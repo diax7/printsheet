@@ -1,0 +1,343 @@
+# Vector and Photoshop files: implementation plan
+
+> For agentic workers: build phase by phase; each phase is tested, CTO-reviewed and released on
+> its own (the release steps in the 2026-11-19 editor plan). Steps are TDD: the failing test
+> first.
+
+**Goal.** PrintSheet accepts SVG, PDF, AI (PDF-compatible) and PSD files, keeps vectors sharp
+in every export, and shows each design's file type.
+
+**Spec.** `docs/superpowers/plans/2026-11-18-roadmap.md` item 3, with the owner's answers of
+2026-11-19:
+- **PSD:** pick from a list. Visible layers start ticked and hidden ones unticked. A folder can
+  be added merged or opened. "Whole image as one design" is offered too.
+- **Layer effects:** the layer is added without them, and its row says so.
+- **Order:** this item comes before quantity, presets and the Photo Editor.
+
+**Architecture.** Every vector design keeps a normal PNG `blob` (a base render), so the screen,
+trim, ink mask, autosave and Arrange work unchanged. The original file travels beside it in
+`asset.vector`, and every export re-renders it at the placed print size just before the export
+worker starts. PSD layers become ordinary PNG images inside the import worker.
+
+**Tech.**
+- **pdfjs-dist 6.5.438:** moves from a dev dependency to a runtime one. Its worker is inlined
+  as a blob worker, which the policy already allows (`worker-src blob:`).
+- **ag-psd 34.2.0:** MIT. Published 2026-11-11, so it is past the 7-day wait. Two dependencies,
+  pako and base64-js. `npm audit`: 0.
+
+## Spike results (2026-11-19, throwaway branch, real single-file build)
+
+- **pdf.js in Chromium:** renders served under the hosted policy and from disk, with no console
+  errors, using `isEvalSupported: false` and `useSystemFonts: true`, and without wasm, cmap or
+  font URLs.
+- **Transparency:** `background: 'rgba(0,0,0,0)'` keeps the page transparent (corner alpha 0).
+  Unembedded Helvetica text renders.
+- **SVG:** draws to a canvas and reads back in Chromium and WebKit, with no taint.
+- **SVG without width and height:** an SVG with only a viewBox reports 300×150. Its shape must
+  come from the viewBox.
+- **ag-psd in the browser:** reads with `useImageData: true` and needs no canvas. It gives the
+  layers, the `hidden` flag, folders (`children`) and the composite image (`imageData`).
+- **Structure-only read:** `skipLayerImageData` with `skipCompositeImageData` reads only the
+  structure, for limits before decoding.
+- **Bundle:** 1.67 MB grows to 3.65 MB. That is the cost of both libraries; one HTML file
+  cannot load them lazily. It is measured live after each release.
+
+## Global constraints
+
+- **Security policy:** keep it as it is, with no new network access; never `unsafe-eval` or
+  wasm.
+- **Limits:**
+  - Every image the app makes stays within `MAX_IMPORT_SIDE` 16384 and `MAX_IMPORT_AREA`
+    100 MP.
+  - Every main-thread render reuses the blank-pixel check. iPhone canvases fail silently and
+    blank.
+- **Errors:** one bad file never stops the others (the existing `errors[]`). Every refusal says
+  what to do instead.
+- **Code:** no em dashes in copy. Absolute `@/` imports. oxfmt and oxlint clean. Functions of
+  100 lines or less.
+- **Saved data:** old saved sheets and project files still open. A file with a vector or a
+  format writes the next project version only when it has to (as `formatVersion` does now).
+
+## Data model (Phase A and B)
+
+```ts
+type FileFormat = 'png' | 'jpg' | 'webp' | 'gif' | 'svg' | 'pdf' | 'ai' | 'psd';
+interface VectorSource {
+  type: 'svg' | 'pdf';            // AI is read as PDF
+  blob: Blob;                     // the original file, untouched
+  page: number;                   // 1-based; 1 for SVG
+  crop: { x: number; y: number; w: number; h: number }; // trimmed ink box, 0..1 of the page
+  sizeMm: { w: number; h: number }; // physical size of the cropped artwork, from the file
+}
+interface ImageAsset { ...; format?: FileFormat; vector?: VectorSource }
+```
+
+- **No `format`:** an asset saved before this change has no badge.
+- **Vector ids:** `vec-<hash of trimmed base render>`, so a vector never merges with a PNG of
+  the same pixels.
+
+---
+
+## Phase A: file types, badges, clear refusals (released alone)
+
+**Files.** Create `src/image/format.ts` and `tests/unit/format.test.ts`. Modify:
+- `src/model/types.ts`
+- `src/image/import.ts`
+- `src/store/persist.ts`
+- `src/store/project-file.ts`
+- `src/editor/panel.ts`
+- `src/editor/inspector.ts`
+- `index.html` (the `accept` list)
+- `src/styles.css`
+- `tests/e2e/import.spec.ts` (or the existing import spec)
+
+**What it does.**
+- **`detectFormat(head: Uint8Array, fileName: string): FileFormat | { refuse: string }`.** It
+  reads the first bytes, not the file name. The name only tells AI from PDF; both start with
+  `%PDF`.
+  - **EPS** (`%!PS-Adobe` with `EPSF`, or the DOS EPS binary header `C5 D0 D3 C6`) is refused:
+    *"EPS files can't be opened here. Save it as SVG or PDF and add it again."*
+  - **PostScript AI** (`%!PS` with a `.ai` name) is refused: *"This Illustrator file is too old
+    to open. In Illustrator, save it with "Create PDF Compatible File" ticked, or as SVG or
+    PDF."*
+  - **PSB** (`8BPS` version 2) is refused: *"Large Document (PSB) files can't be opened here.
+    Save it as PSD."*
+  - **Unknown** keeps today's message.
+- **Badge.** Each design row and the inspector show a small badge with the format (SVG, PDF,
+  AI, PSD, PNG, JPG, WEBP). It is a plain label with no colour coding.
+- **Accept list.** The file picker's accept list is widened in the phase that adds each type
+  (`.svg` in B, `.pdf,.ai` in C, `.psd` in D). Until then a dropped SVG, PDF, AI or PSD gives
+  today's "not a supported image" message. Nothing on screen announces a feature that is not
+  there yet.
+- **Saving.** `format` is saved in autosave and project files; it is plain metadata.
+
+**Tests.**
+- **Unit `format.test.ts`:**
+  - PNG, JPEG, WEBP and GIF heads are detected;
+  - `%PDF` with `.ai` gives ai, and with `.pdf` gives pdf;
+  - EPS text and EPS binary heads are refused with the EPS message;
+  - `%!PS` with `.ai` is refused;
+  - `8BPS` version 2 is refused;
+  - an empty file and random bytes are refused;
+  - the extension never overrides the bytes (a PNG named `.jpg` is png).
+- **E2E:**
+  - adding a PNG and a JPG shows the PNG and JPG badges;
+  - an EPS fixture gives the EPS message and adds nothing;
+  - the badge survives a reload and a project round trip;
+  - a project file from before this change opens with no badges and no error.
+
+## Phase B: SVG
+
+**Files.** Create `src/vector/svg.ts`, `src/vector/render.ts`, `src/vector/export-render.ts`,
+`tests/unit/svg-size.test.ts` and `tests/e2e/vector.spec.ts`. Modify:
+- `src/image/import.ts`
+- `src/image/import-worker.ts` (return the trim box)
+- `src/model/geometry.ts` (`initialSize`)
+- `src/model/checks.ts`
+- `src/editor/panel.ts`
+- `src/editor/export-dialog.ts`
+- `src/store/persist.ts`
+- `src/store/project-file.ts` (vector blob plus metadata, version 3 only when needed)
+- `tests/fixtures/make-fixtures.ts`
+
+**What it does.**
+- **`svgSize(text): { widthMm: number; heightMm: number } | null`.** Units come from `width`
+  and `height` in mm, cm, in, pt, pc or px (96 px per inch, CSS). The aspect ratio comes from
+  the `viewBox` when width and height are missing or in `%`. With no width and height, the size
+  is the viewBox at 96 px per inch. With no viewBox and no usable size, the file is refused:
+  *"This SVG has no size. Give it a width and height or a viewBox and add it again."* The size is
+  read with `DOMParser`, never by drawing first.
+- **`renderSvg(source: Blob, crop, widthPx, heightPx): Promise<ImageBitmap | HTMLCanvasElement>`**
+  runs on the main thread. The `<img>` sandbox runs no scripts and loads nothing external.
+  - It first writes an explicit width and height (the viewBox shape) on the root element,
+    because of the 300×150 trap.
+  - It draws the cropped region at the asked size.
+  - It applies the blank-pixel check.
+- **Import.**
+  1. The main thread renders a base raster with the longest side at 4096 px, clamped to the
+     limits.
+  2. That PNG goes through the existing worker path (haze, trim, mask, hash). The worker now
+     also returns the trim box in base-render pixels.
+  3. `crop` becomes the trim box divided by the base size. `sizeMm` is `svgSize` times `crop`.
+- **Initial size.** `initialSize` uses `vector.sizeMm` when present: the artwork arrives at its
+  real size, scaled down to the sheet width if needed.
+- **Warnings at import.** An SVG that has live `<text>` or a link to an external image gets one
+  toast for all the files added together: *"2 SVG files have live text: fonts may look
+  different. Convert text to outlines for an exact print."* Linked images use *"...link images
+  that are not inside the file; they are left out."*
+- **Checks.** A vector design never gets `low-dpi` or `ok-dpi`. Its row shows "Vector, sharp at
+  any size" where the DPI is.
+- **`renderVectorsForExport(sheet, assets, options, signal): Promise<ImageAsset[]>`.** This is
+  in `export-render.ts`, called in `export-dialog` just before `startExport`, with progress
+  "Drawing vectors".
+  - **Size.** For each vector asset in use, it renders a raster at the largest placed size
+    among that asset's designs, at the export's DPI: PNG 300; PDF the chosen limit, with
+    `original` meaning 300.
+  - **Workers untouched.** The rendered raster replaces the asset for this export only (same
+    id, new `blob` and `widthPx`/`heightPx`). The export workers do not change, and they never
+    enlarge, so this size is exactly what they need.
+  - **Limits.** Past the limits, the render is clamped, and a note in the export dialog says
+    *"<name> was drawn at <N> DPI, the most this browser can hold."*
+  - **Stop export.** Stop works during this step through `signal`.
+
+**Tests.**
+- **Unit `svg-size`:**
+  - mm, cm, in and pt units;
+  - viewBox only;
+  - width without height (shape from the viewBox);
+  - a `%` size;
+  - no size at all (refused);
+  - garbage XML (refused).
+- **E2E `vector.spec`:**
+  - **Badge and row:** an SVG of a 50 mm square adds a design about 50 mm wide with the SVG
+    badge and "Vector, sharp at any size".
+  - **Sharp at size:** after resizing to 400 mm and a PNG export at 300 DPI, the exported
+    pixels across an edge go from ink to empty within 2 px. The base render alone would give a
+    blurred ramp more than 4 px wide (this would catch a missing re-render).
+  - **viewBox-only:** it gets the viewBox's shape, not 2:1.
+  - **Reload:** after a reload, the design is still a vector (badge, row) and still exports
+    sharp.
+  - **Project file:** the project round trip keeps the vector.
+  - **Live text:** an SVG with live text shows the toast.
+  - **Error:** a broken SVG gives a message and the other files in the same drop are added.
+  - **PDF export:** the export at a chosen limit draws vectors at that limit (image size in
+    the PDF, read with pdf-lib).
+
+## Phase C: PDF and AI (pdf.js)
+
+**Files.** Create `src/vector/pdf.ts`, `src/vector/pdf-worker.ts` (one line: imports the pdf.js
+worker) and `src/editor/pick-dialog.ts`. Modify:
+- `src/vector/render.ts`
+- `src/image/import.ts`
+- `src/editor/dom.ts` if needed
+- the fixtures
+- `tests/e2e/vector.spec.ts`
+
+**What it does.**
+- **Loading pdf.js.** pdf.js loads with `isEvalSupported: false`, `useSystemFonts: true` and
+  `useWasm: false`, with no URLs. Its worker uses the inline `?worker&inline` port. A document
+  is opened once per file and closed after import or after an export render.
+- **Page size.** The page size comes from the crop box in points (1 pt = 0.3528 mm). Rendering
+  uses `background: 'rgba(0,0,0,0)'`. Crop and size work as for SVG.
+- **Multi-page PDF.** It opens the picker (below) with one row per page, all ticked, each with a
+  thumbnail and its size in cm. A single page skips the picker.
+- **AI saved without PDF content.** When page 1's text contains "saved without PDF Content",
+  the file is refused: *"This Illustrator file was saved without PDF content. In Illustrator,
+  save it with "Create PDF Compatible File" ticked, or as SVG or PDF."*
+- **Other refusals:**
+  - an encrypted PDF: *"This PDF is password-protected..."*;
+  - a page that renders blank (fonts or images pdf.js cannot draw without network or wasm):
+    *"Page N of <name> came out empty..."*;
+  - a pdf.js failure carries its message.
+- **`pick-dialog.ts`, used by Phase D too.**
+  `pickItems(title: string, items: PickItem[]): Promise<PickItem['id'][] | null>`, where
+  `PickItem = { id; label; detail; thumbUrl; note?; checked; disabled?; children?: PickItem[] }`.
+  - **Layout.** On a PC it is a dialog with a list. On a phone it is the existing bottom sheet.
+  - **Choosing.** Every row has a checkbox, a thumbnail, a label and a detail. A row with
+    children can be opened.
+  - **Count.** The Add button counts what is ticked: "Add 3 designs".
+  - **Cancel.** Cancel adds nothing.
+
+**Tests (E2E).**
+- **One page:** a one-page PDF with a blue rectangle on a transparent page adds a design at the
+  page's real size (for example an 80 mm rectangle comes in at 80 mm). It has the PDF badge and
+  is sharp at a large size (the same edge check).
+- **Several pages:** a 3-page PDF opens the picker with 3 rows ticked. Unticking one and
+  pressing "Add 2 designs" adds 2.
+- **AI badge:** a `.ai` with PDF content gets the AI badge.
+- **AI without PDF content:** a `.ai` whose text has the placeholder sentence is refused with
+  the Illustrator message.
+- **Encrypted:** a password-protected PDF is refused.
+- **Security policy:** under the "served" project, there are no console errors.
+- **Cancel:** cancelling the picker adds nothing.
+
+## Phase D: PSD
+
+**Files.** Create `src/image/psd.ts` (worker side) and `tests/unit/psd-tree.test.ts`. Modify:
+- `src/image/import-worker.ts` (new request kinds `psd-list` and `psd-take`)
+- `src/image/import.ts`
+- `src/editor/pick-dialog.ts` (folder rows)
+- the fixtures (PSDs written with ag-psd in Node)
+- a new `tests/e2e/psd.spec.ts`
+
+**What it does.**
+- **Structure read first.** `readPsd(bytes, { skipLayerImageData, skipCompositeImageData,
+  skipThumbnail })` checks the limits first. It refuses:
+  - a document over 16384 px per side or 100 MP;
+  - a file over 1 GB;
+  - colour modes other than RGB and Grayscale: *"This PSD is in CMYK. In Photoshop choose Image
+    > Mode > RGB Color and save again."*;
+  - 16 and 32 bits: *"...Image > Mode > 8 Bits/Channel..."*.
+- **Full read.** Then `readPsd(bytes, { useImageData: true, skipThumbnail: true })`. The parsed
+  PSD stays in the worker under a token until `psd-take` or cancel, then is dropped.
+- **`psd-list` returns a tree of `PickItem` data:** label, thumbnail as a small PNG, size in cm
+  from the PSD's resolution, ticked when visible, and notes.
+  - **Notes:**
+    - "Effects not included" for a layer with effects;
+    - "Adjustment layers not included" on a folder that holds one;
+    - "Blend mode <X> drawn as Normal" for a mode a canvas cannot do.
+  - **Rows not shown:** empty layers and adjustment layers.
+  - **Folders:** a folder row means "this folder merged"; its children can be opened and ticked
+    one by one.
+  - **Whole image:** a "Whole image as one design" row comes last, unticked. It is disabled
+    when the PSD has no composite: *"Save with Maximize Compatibility to add the whole image."*
+- **`psd-take(ids)` makes one PNG per chosen item.** These PNGs then go through the normal
+  import path: haze, trim, mask, hash and the "PSD" format. Each design is named
+  `<file> - <layer>`.
+  - **A layer:** its pixels, with opacity and fill opacity, and its layer mask unless disabled
+    (with the mask's default colour outside the mask's bounds).
+  - **A folder:** its visible children drawn bottom to top onto a document-sized canvas, each
+    with its own mask and opacity and its blend mode mapped to the canvas operation. Clipped
+    layers are drawn `source-atop` onto their base layer's own buffer. The folder's opacity
+    and mask apply last. Pass-through is treated as normal.
+  - **Whole image:** the composite.
+- **Placed size.** It comes from the PSD's resolution (pixels per inch). When missing, it uses
+  today's default (`PLACEMENT_DPI`).
+- **One layer.** A PSD with one usable layer and no folders skips the picker.
+
+**Tests.**
+- **Unit `psd-tree`, on structures written by ag-psd in the test:**
+  - visible layers come out ticked and hidden ones unticked;
+  - a folder row with children;
+  - an empty layer is left out;
+  - an adjustment layer is left out and its folder gets the note;
+  - the effects note;
+  - the unsupported blend note;
+  - the size in cm from the resolution;
+  - the CMYK, 16-bit and over-limit refusals.
+- **Unit, blend mapping:** each PSD blend mode goes to a canvas operation, and unknown modes go
+  to normal with a note.
+- **E2E `psd.spec`:**
+  - the picker shows the layers with the hidden one unticked;
+  - Add puts 2 designs on the sheet with the PSD badge;
+  - a layer with a 50% opacity mask comes in at half alpha;
+  - a merged folder of two layers becomes one design covering both;
+  - a clipped layer shows only inside its base;
+  - "Whole image" adds the composite;
+  - a PSD with no composite has that row disabled;
+  - a CMYK PSD is refused with its message.
+- **Real Photoshop file.** Fixtures written by ag-psd and read by ag-psd only check the library
+  against itself. The owner is asked for one real Photoshop file, which is tested locally and
+  never committed (public repo).
+
+## Review focus (what the tests above do not fully pin)
+
+1. **Memory on a phone.** A large PDF page or PSD decoded in Safari can fail without an error.
+   Every render path has the blank check and a clear message, and the import reports it per
+   file.
+2. **A sheet with many vector copies at export.** The render happens once per asset, at the
+   largest copy, never once per copy.
+3. **Undo after adding a PSD's layers.** One undo removes all the designs added together, as
+   for a multi-file drop today.
+4. **Two tabs, or an old build reading a version 3 autosave.** The old build refuses it,
+   untouched, through the existing newer-version guard.
+5. **Fonts in SVG and PDF.** An export on another computer can substitute fonts. The import
+   toast says so; the app cannot fix it.
+
+## Ruling for the owner
+
+- **Sharpness on screen.** The roadmap says vectors are sharp "on screen and in every export".
+  Every export is sharp. On screen, a vector is drawn like any image (up to 2048 px per side),
+  so at very high zoom it softens. Re-rendering on zoom costs memory and code for no print
+  difference. **Cost if wrong:** the owner sees a soft edge at 400% zoom and thinks the print
+  will be soft. The row's "Vector, sharp at any size" answers that.
