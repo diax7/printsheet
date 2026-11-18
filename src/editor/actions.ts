@@ -5,7 +5,6 @@
  */
 import { moveOntoSheets, placeCopies, MAX_COPIES } from '@/model/arrange';
 import {
-  addDesigns,
   duplicateDesigns,
   moveOntoSheet,
   removeDesigns,
@@ -69,8 +68,9 @@ export function toggleLock(store: Store, ids: readonly string[]): void {
 
 /**
  * Alt + drag: the dragged designs go where they were dropped and unlocked copies stay where they
- * started, in one commit, so one undo takes back both. When the sheet has no room for the
- * copies, the designs still move and the user is told why no copy was made.
+ * started, in one commit, so one undo takes back both. Each copy goes just under its original in
+ * the stacking order, so it overlaps its neighbours exactly as the original did. When the sheet
+ * has no room for the copies, the designs still move and the user is told why no copy was made.
  */
 export function moveLeavingCopies(
   store: Store,
@@ -83,10 +83,11 @@ export function moveLeavingCopies(
     store.commit(moved);
     return;
   }
-  const copies = sheet.designs
-    .filter((d) => patches.has(d.id))
-    .map((d) => ({ ...d, id: newId(), locked: false }));
-  store.commit(addDesigns(moved, copies), { selection: [...patches.keys()] });
+  const designs = moved.designs.flatMap((d, i) => {
+    const original = sheet.designs[i];
+    return original && patches.has(d.id) ? [{ ...original, id: newId(), locked: false }, d] : [d];
+  });
+  store.commit({ ...moved, designs }, { selection: [...patches.keys()] });
 }
 
 /**

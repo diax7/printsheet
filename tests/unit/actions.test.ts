@@ -57,6 +57,17 @@ describe('moveLeavingCopies (Alt + drag)', () => {
     expect(store.get().sheet).toEqual(before);
   });
 
+  it('puts each copy just under its original in the stacking order, not on top', () => {
+    const store = createStore(sheetOf([design('a'), design('b'), design('c')]));
+    moveLeavingCopies(store, new Map([['b', { xMm: 90 }]]));
+    const ids = store.get().sheet.designs.map((d) => d.id);
+    expect(ids).toHaveLength(4);
+    expect(ids[0]).toBe('a');
+    expect(ids[2]).toBe('b');
+    expect(ids[3]).toBe('c');
+    expect(store.get().sheet.designs[1]).toMatchObject({ xMm: 50, locked: false });
+  });
+
   it('only moves when the sheet has no room for the copies, and says why', () => {
     const full = Array.from({ length: MAX_DESIGNS }, (_, i) => design(`d${i}`));
     const store = createStore(sheetOf(full));
