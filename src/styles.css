@@ -117,11 +117,40 @@ select {
   color: var(--ink);
 }
 
+.file-group {
+  position: relative;
+  display: flex;
+  padding-inline-start: 8px;
+  border-inline-start: 1px solid var(--line);
+}
+
 .file-actions {
   display: flex;
   gap: 2px;
-  padding-inline-start: 8px;
-  border-inline-start: 1px solid var(--line);
+}
+
+/* Below 1100 px New, Open and Save move into this drop-down instead of disappearing. */
+.file-group .file-menu-btn {
+  display: none;
+}
+
+.top-film {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 0;
+  padding: 7px 10px;
+  border-radius: var(--radius-s);
+  background: var(--chrome);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.top-film #top-film-meters {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
 }
 
 .toolbar {
@@ -136,6 +165,7 @@ select {
 
 .topbar-end {
   display: flex;
+  align-items: center;
   gap: 8px;
 }
 
@@ -1141,8 +1171,64 @@ progress {
   .app {
     grid-template-columns: 236px minmax(0, 1fr) 232px;
   }
+  .file-group .file-menu-btn {
+    display: inline-flex;
+  }
   .file-actions {
     display: none;
+    position: absolute;
+    top: calc(100% + 6px);
+    inset-inline-start: 0;
+    z-index: 25;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 170px;
+    padding: 4px;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-m);
+    background: var(--surface);
+    box-shadow: 0 10px 30px rgba(20, 30, 25, 0.26);
+  }
+  .file-group.open .file-actions {
+    display: flex;
+  }
+  .file-actions .btn {
+    justify-content: flex-start;
+    color: var(--ink);
+  }
+}
+
+/*
+ * Narrower PC windows keep every top-bar control by dropping words, never buttons: first the
+ * app's name and "of film", then the names of Add images and Arrange (their icons and tooltips
+ * stay, and screen readers still hear the names).
+ */
+@media (min-width: 821px) and (max-width: 1280px) {
+  .topbar {
+    gap: 8px;
+  }
+  .sep {
+    margin: 0 4px;
+  }
+  .brand span,
+  .top-film-word {
+    display: none;
+  }
+}
+
+@media (min-width: 821px) and (max-width: 980px) {
+  #add-images,
+  #arrange {
+    width: 32px;
+    padding: 0;
+  }
+  #add-images .btn-label,
+  #arrange .btn-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 
@@ -1189,7 +1275,9 @@ progress {
 /* Fingers (a phone, or a tablet in the PC layout) get 44 px targets. */
 @media (pointer: coarse) {
   .bar-btn,
-  .menu-item {
+  .menu-item,
+  .file-menu-btn,
+  .file-actions .btn {
     min-width: 44px;
     min-height: 44px;
   }

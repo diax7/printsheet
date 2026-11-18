@@ -38,6 +38,7 @@ import { mountLayoutControls } from '@/editor/layout-controls';
 import { mountActionBar } from '@/editor/action-bar';
 import { mountSpacePan } from '@/editor/space-pan';
 import { mountShortcutsKey } from '@/editor/shortcuts';
+import { mountTopbar } from '@/editor/topbar';
 
 const emptySheet = (settings = DEFAULT_SETTINGS): Sheet => ({
   designs: [],
@@ -112,6 +113,7 @@ mountActionBar({
 });
 mountSpacePan(canvasView, byId('viewport'));
 mountShortcutsKey();
+const topbar = mountTopbar(store);
 const rulerTop = byId<HTMLCanvasElement>('ruler-top');
 const rulerLeft = byId<HTMLCanvasElement>('ruler-left');
 canvasView.onViewChange(() =>
@@ -136,6 +138,7 @@ function renderAll(): void {
   panel.render();
   layoutControls.render();
   inspector.render();
+  topbar.render();
   byId<HTMLButtonElement>('undo').disabled = !store.canUndo();
   byId<HTMLButtonElement>('redo').disabled = !store.canRedo();
   byId('empty-state').hidden = sheet.designs.length > 0;

@@ -444,6 +444,24 @@ test('"?" opens the shortcuts list, but not while typing', async ({ page }) => {
 test.describe('at 1000 px wide', () => {
   test.use({ viewport: { width: 1000, height: 800 } });
 
+  test('New, Open and Save move into a File menu instead of disappearing', async ({ page }) => {
+    await expect(page.locator('#new-sheet')).toBeHidden();
+    await page.click('#file-menu');
+    await expect(page.locator('#file-menu')).toHaveAttribute('aria-expanded', 'true');
+    for (const id of ['#new-sheet', '#open-project', '#save-project'])
+      await expect(page.locator(id)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('#save-project')).toBeHidden();
+    await expect(page.locator('#file-menu')).toBeFocused();
+    await page.click('#file-menu');
+    const [chooser] = await Promise.all([
+      page.waitForEvent('filechooser'),
+      page.click('#open-project'),
+    ]);
+    expect(chooser.isMultiple()).toBe(false);
+    await expect(page.locator('#open-project')).toBeHidden();
+  });
+
   test('the bar still fits beside the panels', async ({ page }) => {
     await addImages(page, ['f-shape.png']);
     const box = await barBox(page);
@@ -452,4 +470,26 @@ test.describe('at 1000 px wide', () => {
     expect(box.x).toBeGreaterThanOrEqual(view.x);
     expect(box.x + box.width).toBeLessThanOrEqual(view.x + view.width);
   });
+});
+
+test('at 1440 px the file buttons sit in the bar and the film length is in sight', async ({
+  page,
+}) => {
+  await expect(page.locator('#file-menu')).toBeHidden();
+  await expect(page.locator('#new-sheet')).toBeVisible();
+  await addImages(page, ['f-shape.png']);
+  await expect(page.locator('#top-film-meters')).toHaveText(
+    (await page.locator('#film-meters').textContent()) ?? '',
+  );
+});
+
+test('every top-bar control stays in reach from 821 to 1440 px wide', async ({ page }) => {
+  for (const width of [1440, 1280, 1101, 1100, 1000, 900, 821]) {
+    await page.setViewportSize({ width, height: 800 });
+    const clipped = await page
+      .locator('.topbar .toolbar')
+      .evaluate((el) => el.scrollWidth - el.clientWidth);
+    expect(clipped, `${width} px`).toBeLessThanOrEqual(0);
+    await expect(page.locator('#export'), `${width} px`).toBeInViewport({ ratio: 1 });
+  }
 });
