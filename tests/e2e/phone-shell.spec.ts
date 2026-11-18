@@ -286,3 +286,42 @@ test('the Designs sheet builds a multi-selection with row checkboxes and Select 
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(page.getByRole('checkbox', { name: /^Select / })).toHaveCount(0);
 });
+
+test('an open sheet rises above the on-screen keyboard, and the page scrolls back after', async ({
+  page,
+}) => {
+  await addImages(page, ['f-shape.png']);
+  await barButton(page, 'Size').click();
+  const sizeSheet = sheet(page, 'Size');
+  const bottom = async (): Promise<number> => {
+    const box = await sizeSheet.boundingBox();
+    return (box?.y ?? 0) + (box?.height ?? 0);
+  };
+  const resting = await bottom();
+  await page.locator('#insp-width').focus();
+  // The keyboard takes the lower 344 px: the visual viewport shrinks to 500 px.
+  await page.evaluate(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) throw new Error('no visual viewport');
+    Object.defineProperty(viewport, 'height', { value: 500, configurable: true });
+    viewport.dispatchEvent(new Event('resize'));
+  });
+  await expect.poll(bottom).toBeCloseTo(resting - 344, 0);
+  // Leaving the field scrolls the page back to the top (iPhone Safari leaves it scrolled).
+  await page.evaluate(() => {
+    const calls: unknown[][] = [];
+    Object.assign(window, { scrollCalls: calls });
+    window.scrollTo = ((...args: unknown[]) => calls.push(args)) as typeof window.scrollTo;
+  });
+  await page.locator('#insp-width').blur();
+  expect(
+    await page.evaluate(() => (window as unknown as { scrollCalls: unknown[][] }).scrollCalls),
+  ).toEqual([[0, 0]]);
+  await page.evaluate(() => {
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    delete (viewport as unknown as { height?: number }).height;
+    viewport.dispatchEvent(new Event('resize'));
+  });
+  await expect.poll(bottom).toBeCloseTo(resting, 0);
+});

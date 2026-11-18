@@ -11,7 +11,7 @@
 import { createBottomSheet, type BottomSheet } from '@/editor/bottom-sheet';
 import { closeMenu } from '@/editor/menu';
 import { phoneBar } from '@/editor/phone-bar';
-import { revealOffset } from '@/editor/sheet-maths';
+import { revealOffset, sheetLift } from '@/editor/sheet-maths';
 import type { ActionBarDeps } from '@/editor/action-bar';
 import { byId, el, isTyping } from '@/editor/dom';
 import type { Store } from '@/store/store';
@@ -122,6 +122,33 @@ function mountDesignChecks(store: Store, into: HTMLElement): { render(): void } 
   };
 }
 
+const isField = (node: EventTarget | null): boolean =>
+  node instanceof HTMLInputElement ||
+  node instanceof HTMLSelectElement ||
+  node instanceof HTMLTextAreaElement;
+
+/**
+ * The on-screen keyboard covers the bottom of the page without resizing it: open sheets rise by
+ * the part it covers, so the field being typed in stays visible. Leaving a field scrolls the page
+ * back to the top, where iPhone Safari may leave it after the keyboard closes.
+ */
+function mountKeyboardLift(sheets: readonly BottomSheet[]): void {
+  const viewport = window.visualViewport;
+  if (!viewport) return;
+  const lift = (): void => {
+    const px = sheetLift(window.innerHeight, viewport.height, viewport.offsetTop);
+    for (const sheet of sheets) sheet.element.style.setProperty('--sheet-lift', `${px}px`);
+  };
+  viewport.addEventListener('resize', lift);
+  viewport.addEventListener('scroll', lift);
+  for (const sheet of sheets) {
+    sheet.element.addEventListener('focusout', (event) => {
+      // Moving on to another field keeps the keyboard up: nothing to scroll back yet.
+      if (isField(event.target) && !isField(event.relatedTarget)) window.scrollTo(0, 0);
+    });
+  }
+}
+
 function createSheets(onClose: () => void): Record<SheetName, BottomSheet> {
   return {
     designs: createBottomSheet({ id: 'sheet-designs', title: 'Designs', onClose }),
@@ -158,6 +185,7 @@ export function mountPhoneShell(deps: PhoneShellDeps): void {
   const barElement = el('nav', { class: 'phone-bar', id: 'phone-bar', 'aria-label': 'Tools' });
   app.append(barElement, ...Object.values(sheets).map((s) => s.element));
   const checks = mountDesignChecks(store, sheets.designs.body);
+  mountKeyboardLift(Object.values(sheets));
   const moves = plannedMoves(sheets, deps.stage);
   const query = matchMedia(PHONE_QUERY);
   let phone = false;
