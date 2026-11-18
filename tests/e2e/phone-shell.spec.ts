@@ -437,7 +437,7 @@ test('every PC control has a path on the phone (the action inventory)', async ({
   await page.keyboard.press('Escape');
   await barButton(page, 'More').click();
   await reach(page, menu('Arrange selection'));
-  await menu('More options…').click();
+  await menu('Turning and Distribute…').click();
   await expect(sheet(page, 'Selected designs')).toBeVisible();
   await reach(page, page.getByRole('checkbox', { name: 'Allow quarter turns to save film' }));
   await reach(page, page.getByRole('button', { name: 'Distribute vertically' }));

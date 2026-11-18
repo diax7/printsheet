@@ -145,7 +145,11 @@ function severalButtons(
         entries: [
           ...moreEntries(deps),
           SEPARATOR,
-          { label: 'More options…', icon: 'more', run: () => handlers.toggleSheet('size', 'more') },
+          {
+            label: 'Turning and Distribute…',
+            icon: 'more',
+            run: () => handlers.toggleSheet('size', 'more'),
+          },
         ],
       }),
     },
