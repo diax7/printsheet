@@ -77,6 +77,34 @@ describe('encodeJpegCmyk', () => {
     expect(worst).toBeLessThan(16);
   });
 
+  it('stays close on hard edges and a varying K channel', () => {
+    const width = 48;
+    const height = 40;
+    const cmyk = new Uint8Array(width * height * 4);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const on = ((x >> 3) + (y >> 3)) % 2 === 0 ? 255 : 0; // hard 8 px checkerboard
+        cmyk.set([on, 255 - on, (x * 5) % 256, (y * 255) / (height - 1)], (y * width + x) * 4);
+      }
+    }
+    const decoded = decode(encodeJpegCmyk(cmyk, width, height), {
+      useTArray: true,
+      formatAsRGBA: false,
+    });
+    let total = 0;
+    for (let p = 0; p < width * height; p++) {
+      const k = cmyk[p * 4 + 3] ?? 0;
+      for (let c = 0; c < 3; c++) {
+        total += Math.abs(toRgb(cmyk[p * 4 + c] ?? 0, k) - (decoded.data[p * 3 + c] ?? 0));
+      }
+    }
+    expect(total / (width * height * 3)).toBeLessThan(3);
+  });
+
+  it('refuses an image larger than a JPEG can describe', () => {
+    expect(() => encodeJpegCmyk(new Uint8Array(65536 * 4), 65536, 1)).toThrow(/65535/);
+  });
+
   it('refuses pixel data of the wrong size', () => {
     expect(() => encodeJpegCmyk(new Uint8Array(10), 2, 2)).toThrow(/size/);
   });

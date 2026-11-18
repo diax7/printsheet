@@ -138,8 +138,9 @@ class Writer {
     while (this.bitCount !== 0) this.bits(1, 1);
   }
 
+  /** The bytes written, without copying them again. */
   result(): Uint8Array {
-    return this.bytes.slice(0, this.size);
+    return this.bytes.subarray(0, this.size);
   }
 
   private flushByte(): void {
@@ -261,6 +262,10 @@ function loadBlock(
 export function encodeJpegCmyk(cmyk: Uint8Array, width: number, height: number): Uint8Array {
   if (cmyk.length !== width * height * 4) {
     throw new Error(`CMYK data size ${cmyk.length} does not match ${width}×${height}`);
+  }
+  // The frame header holds each side in 16 bits; a larger image would wrap into a broken file.
+  if (width > 65535 || height > 65535) {
+    throw new Error(`A JPEG side is at most 65535 px, this image is ${width}×${height}`);
   }
   const quant = quantTable(JPEG_QUALITY);
   const out = new Writer();
