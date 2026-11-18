@@ -12,10 +12,13 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { decode } from 'fast-png';
+import { unzipSync } from 'fflate';
 import { PDFDocument, PDFName, PDFRawStream, PDFDict, PDFRef } from 'pdf-lib';
 import {
   addImages,
+  arrange,
   assetBytes,
+  chooseExport,
   collectErrors,
   designs,
   downloadBytes,
@@ -24,6 +27,7 @@ import {
   state,
   typeField,
 } from './helpers';
+import { splitForExport } from '@/model/pages';
 import type { Design } from '@/model/types';
 
 const DPI = 150;
@@ -189,7 +193,7 @@ async function buildCrossCheckSheet(page: Page): Promise<void> {
     if (flipY) await page.getByRole('button', { name: 'Flip vertically' }).click();
   }
   await page.keyboard.press('Escape');
-  await page.click('#arrange');
+  await arrange(page);
   await expect(page.locator('.flag.danger')).toHaveCount(0);
 }
 
@@ -451,4 +455,124 @@ test('the export draws overlapping designs in the stacking order shown', async (
   await page.locator('.design-item', { hasText: 'bordered' }).click();
   await page.getByRole('button', { name: 'Send backward' }).click();
   expect(await centrePixel()).not.toEqual([250, 180, 0]);
+});
+
+/** The cross-check sheet split into short sheets, so its designs land on several of them. */
+async function buildSplitSheet(page: Page): Promise<void> {
+  await buildCrossCheckSheet(page);
+  await page.click('[data-layout="split"]');
+  await typeField(page, '#page-length', '10');
+  await page
+    .locator('.toast .toast-action')
+    .click({ timeout: 5000 })
+    .catch(() => undefined);
+  await arrange(page);
+  await expect(page.locator('.flag.danger')).toHaveCount(0);
+}
+
+test('a split job exports a zip with a PDF per sheet, each matching the model', async ({
+  page,
+}) => {
+  test.slow();
+  await buildSplitSheet(page);
+  const s = await state(page);
+  const { parts } = splitForExport(s.sheet);
+  expect(parts.length).toBeGreaterThan(1);
+  const images = new Map(
+    Object.entries(await assetBytes(page)).map(([id, bytes]) => {
+      const png = decode(Uint8Array.from(bytes));
+      return [id, { width: png.width, height: png.height, data: png.data }];
+    }),
+  );
+
+  const download = await exportFile(page, {
+    format: 'pdf',
+    color: 'rgb',
+    compression: 'lossless',
+    split: 'zip',
+  });
+  expect(download.suggestedFilename()).toMatch(/\.zip$/);
+  const files = unzipSync(new Uint8Array(await downloadBytes(download)));
+  const names = Object.keys(files);
+  expect(names).toHaveLength(parts.length);
+  for (const [i, part] of parts.entries()) {
+    const name = names[i] ?? '';
+    expect(name.endsWith(`-sheet-${i + 1}-of-${parts.length}.pdf`)).toBe(true);
+    const rendered = await renderWithPdfJs(page, Buffer.from(files[name] ?? new Uint8Array()));
+    const oracle = oracleAlpha(150, rendered.height, part.sheet.designs, images, false);
+    const width = Math.round((150 * 150) / 25.4);
+    expect(
+      iou(
+        oracle,
+        alphaOf(rendered),
+        Math.min(width, rendered.width),
+        rendered.height,
+        rendered.width,
+      ),
+    ).toBeGreaterThan(0.95);
+  }
+});
+
+test('a split job can export one PDF with a page per sheet', async ({ page }) => {
+  await buildSplitSheet(page);
+  const { parts } = splitForExport((await state(page)).sheet);
+  const download = await exportFile(page, { format: 'pdf', split: 'pdf-pages' });
+  expect(download.suggestedFilename()).toMatch(/\.pdf$/);
+  const doc = await PDFDocument.load(await downloadBytes(download), { updateMetadata: false });
+  expect(doc.getPageCount()).toBe(parts.length);
+  doc.getPages().forEach((p, i) => {
+    const lengthMm = parts[i]?.sheet.settings.fixedLengthMm ?? 0;
+    expect(p.getHeight()).toBeCloseTo((lengthMm / 25.4) * 72, 1);
+  });
+});
+
+test('separate files give a download button per sheet, each its own click', async ({ page }) => {
+  await buildSplitSheet(page);
+  const { parts } = splitForExport((await state(page)).sheet);
+  await chooseExport(page, { format: 'png', dpi: 150, split: 'files' });
+  await expect(page.locator('[data-group="split"][data-value="pdf-pages"]')).toBeHidden();
+  await page.locator('#export-go').click();
+  const buttons = page.locator('#export-files button');
+  await expect(buttons).toHaveCount(parts.length, { timeout: 110_000 });
+  for (let i = 0; i < parts.length; i++) {
+    const [download] = await Promise.all([page.waitForEvent('download'), buttons.nth(i).click()]);
+    const name = download.suggestedFilename();
+    expect(name.endsWith(`-sheet-${i + 1}-of-${parts.length}.png`)).toBe(true);
+    const png = decode(await downloadBytes(download));
+    expect(png.width).toBe(Math.round((150 * 150) / 25.4));
+  }
+});
+
+/** Alpha of one pixel of a canvas read back as RGBA numbers. */
+function alphaAt(img: { w: number; data: number[] }, x: number, y: number): number {
+  return img.data[(y * img.w + x) * 4 + 3] ?? 0;
+}
+
+test('the mirror preview shows the file flipped left to right', async ({ page }) => {
+  await addImages(page, ['f-shape.png']);
+  await typeField(page, '#insp-width', '25');
+  await page.click('#export');
+  const canvas = page.locator('#export-preview');
+  const pixels = (): Promise<{ w: number; data: number[] }> =>
+    canvas.evaluate((c: HTMLCanvasElement) => {
+      const ctx = c.getContext('2d') as CanvasRenderingContext2D;
+      return { w: c.width, data: Array.from(ctx.getImageData(0, 0, c.width, c.height).data) };
+    });
+  await page.locator('[data-group="mirror"][data-value="regular"]').click();
+  const regular = await pixels();
+  await page.locator('[data-group="mirror"][data-value="mirrored"]').click();
+  await expect(canvas).toHaveAttribute('data-mirrored', 'true');
+  const mirrored = await pixels();
+  const h = regular.data.length / 4 / regular.w;
+  let visible = 0;
+  let matched = 0;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < regular.w; x++) {
+      if (alphaAt(regular, x, y) < 200) continue;
+      visible++;
+      if (alphaAt(mirrored, regular.w - 1 - x, y) >= 200) matched++;
+    }
+  }
+  expect(visible).toBeGreaterThan(50);
+  expect(matched / visible).toBeGreaterThan(0.95);
 });

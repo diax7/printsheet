@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { exportBlocker, findIssues } from '@/model/checks';
-import { MAX_PAGES, PAGE_GUTTER_MM, bandOf } from '@/model/pages';
+import { MAX_PAGES, PAGE_GUTTER_MM, bandOf, fallbackTop } from '@/model/pages';
 import {
   DEFAULT_SETTINGS,
   type Design,
@@ -81,5 +81,15 @@ describe('checks on split sheets', () => {
   it('lets a split job be longer than 5 m in total', () => {
     const designs = Array.from({ length: 7 }, (_, i) => design(`d${i}`, i * (1000 + G), 900));
     expect(exportBlocker(split(designs))).toBeNull();
+  });
+});
+
+describe('fallbackTop', () => {
+  it('is the next empty sheet, or past the last sheet when all are in use', () => {
+    const s = split([design('a', 0)]);
+    expect(fallbackTop(s)).toBe(1000 + G);
+    const last = split([design('z', (MAX_PAGES - 1) * (1000 + G))]);
+    expect(fallbackTop(last)).toBe(MAX_PAGES * (1000 + G));
+    expect(exportBlocker(split([design('far', fallbackTop(last))]))).toMatch(/past sheet 50/);
   });
 });

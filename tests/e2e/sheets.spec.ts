@@ -3,7 +3,7 @@
  * one-click fix, Arrange across sheets, undo and reload.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { addImages, collectErrors, designs, openApp, state, typeField } from './helpers';
+import { addImages, arrange, collectErrors, designs, openApp, state, typeField } from './helpers';
 import { footprint } from '@/model/geometry';
 import { pageOf } from '@/model/pages';
 import type { Design, Settings } from '@/model/types';
@@ -79,7 +79,7 @@ test('Arrange fills sheet 1, then the next sheets, and the film total adds them 
   const short = Math.min(h.maxX - h.minX, h.maxY - h.minY);
   const length = Math.ceil((2 * short + 5) / 10) + 1;
   await typeField(page, '#page-length', String(length));
-  await page.click('#arrange');
+  await arrange(page);
   await expect(page.locator('#busy')).toBeHidden();
   const s = await state(page);
   const pages = s.sheet.designs.map((d) => pageOf(d, s.sheet.settings));

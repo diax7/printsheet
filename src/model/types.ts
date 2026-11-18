@@ -72,12 +72,16 @@ export type PdfMaxDpi = 'original' | 600 | 300;
 /** Compact stores RGB colour as high-quality JPEG; lossless keeps every pixel. Alpha is always exact. */
 export type PdfCompression = 'compact' | 'lossless';
 
+/** How a split job is exported: a zip of files, one PDF with a page each, or separate files. */
+export type SplitOutput = 'zip' | 'pdf-pages' | 'files';
+
 export interface ExportOptions {
   format: 'pdf' | 'png';
   color: 'rgb' | 'cmyk';
   pngDpi: PngDpi;
   pdfMaxDpi: PdfMaxDpi;
   pdfCompression: PdfCompression;
+  splitOutput: SplitOutput;
   mirror: boolean;
   fileName: string;
 }

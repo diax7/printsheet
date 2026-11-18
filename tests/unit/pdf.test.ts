@@ -135,7 +135,7 @@ function sheet(designs: Design[], over: Partial<Sheet['settings']> = {}): Sheet 
 
 async function build(s: Sheet, assets: ImageAsset[], opts: Partial<typeof OPTS> = {}) {
   const map = new Map(assets.map((a) => [a.id, a]));
-  const bytes = await buildPdf(s, map, { ...OPTS, ...opts }, { pixels: nodePixels });
+  const bytes = await buildPdf([s], map, { ...OPTS, ...opts }, { pixels: nodePixels });
   return PDFDocument.load(bytes, { updateMetadata: false });
 }
 
@@ -399,7 +399,7 @@ describe('buildPdf', () => {
       design('d2', { widthMm: 50, heightMm: 25, xMm: 300 }),
     ]);
     const map = new Map([[big.id, big]]);
-    const bytes = await buildPdf(s, map, { ...OPTS, pdfMaxDpi: 300 }, { pixels: nodePixels });
+    const bytes = await buildPdf([s], map, { ...OPTS, pdfMaxDpi: 300 }, { pixels: nodePixels });
     const [img] = [...images(await PDFDocument.load(bytes, { updateMetadata: false })).values()];
     expect(Number(img?.dict.get(PDFName.of('Width'))?.toString())).toBe(1181);
     expect(Number(img?.dict.get(PDFName.of('Height'))?.toString())).toBe(591);
@@ -416,7 +416,7 @@ describe('buildPdf', () => {
     const toCmyk = await createCmykConverter(profile);
     const map = new Map([['a1', asset('a1', 4, 2)]]);
     const bytes = await buildPdf(
-      sheet([design('d1')]),
+      [sheet([design('d1')])],
       map,
       { ...OPTS, color: 'cmyk' },
       { pixels: nodePixels, toCmyk },
@@ -435,7 +435,7 @@ describe('buildPdf', () => {
     const toCmyk = await createCmykConverter(profile);
     const map = new Map([['a1', asset('a1', 4, 2)]]);
     const bytes = await buildPdf(
-      sheet([design('d1')]),
+      [sheet([design('d1')])],
       map,
       { ...OPTS, color: 'cmyk', pdfCompression: 'compact' },
       { pixels: nodePixels, toCmyk },
@@ -448,14 +448,41 @@ describe('buildPdf', () => {
   it('refuses CMYK without a converter', async () => {
     const map = new Map([['a1', asset('a1')]]);
     await expect(
-      buildPdf(sheet([design('d1')]), map, { ...OPTS, color: 'cmyk' }, { pixels: nodePixels }),
+      buildPdf([sheet([design('d1')])], map, { ...OPTS, color: 'cmyk' }, { pixels: nodePixels }),
     ).rejects.toThrow(/CMYK/);
   });
 
   it('refuses a design whose image is missing', async () => {
     await expect(
-      buildPdf(sheet([design('d1')]), new Map(), OPTS, { pixels: nodePixels }),
+      buildPdf([sheet([design('d1')])], new Map(), OPTS, { pixels: nodePixels }),
     ).rejects.toThrow(/missing/);
+  });
+
+  it('makes one page per sheet, each its own size, with each image embedded once', async () => {
+    const first = sheet([design('d1'), design('d2', { xMm: 300 })], { fixedLengthMm: 1000 });
+    const second = sheet([design('d3', { assetId: 'a2' }), design('d4')], { fixedLengthMm: 300 });
+    const map = new Map([
+      ['a1', asset('a1')],
+      ['a2', asset('a2')],
+    ]);
+    const bytes = await buildPdf([first, second], map, OPTS, { pixels: nodePixels });
+    const doc = await PDFDocument.load(bytes, { updateMetadata: false });
+    const pages = doc.getPages();
+    expect(pages).toHaveLength(2);
+    expect(pages[0]?.getHeight()).toBeCloseTo(mmToPt(1000), 2);
+    expect(pages[1]?.getHeight()).toBeCloseTo(mmToPt(300), 2);
+    const refs = new Set<string>();
+    for (const page of pages) {
+      const xobjects = lookup(doc, page.node.Resources()?.get(PDFName.of('XObject'))) as PDFDict;
+      for (const [, ref] of xobjects.entries()) refs.add(String(ref));
+    }
+    expect(refs.size).toBe(2);
+  });
+
+  it('refuses an empty list of pages', async () => {
+    await expect(buildPdf([], new Map(), OPTS, { pixels: nodePixels })).rejects.toThrow(
+      /no sheet/i,
+    );
   });
 
   it('records the title and the producing app', async () => {

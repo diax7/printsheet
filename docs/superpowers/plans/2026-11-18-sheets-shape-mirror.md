@@ -198,3 +198,11 @@ rectangles are; Arrange in Real shape gives a shorter sheet; stress 200 designs 
 
 Each phase passes unit and browser tests in both projects (file and served with CSP) with a CTO
 GO; README and spec say what the app does; deploy after Phase 2 and again after Phase 3.
+
+## Backlog (from the reviews)
+
+- Turn on oxlint `max-lines-per-function` (100) and `complexity` (8) repo-wide. Blocked by two
+  closure modules far over the limit, `mountCanvas` (`src/editor/canvas.ts`) and `mountPanel`
+  (`src/editor/panel.ts`); splitting them is a refactor of its own (CTO review, 2026-11-18).
+- The autosave version gate (refuse a newer saved format) has no unit test: Node has no
+  IndexedDB. It runs through the same path as the project-file gate, which is tested.

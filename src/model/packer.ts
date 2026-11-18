@@ -74,7 +74,9 @@ export class Packer {
         next++;
       }
       active = active.filter((b) => b.maxY + gap > y + EPS);
-      const neighbours = band ? active.filter((b) => b.maxY > band.top + EPS) : active;
+      const neighbours = band
+        ? active.filter((b) => b.maxY > band.top + EPS && b.minY < band.bottom - EPS)
+        : active;
       const x = leftmostOpening(neighbours, w, this.width, gap);
       if (x !== null) return { minX: x, minY: y, maxX: x + w, maxY: y + h };
     }

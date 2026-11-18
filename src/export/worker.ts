@@ -8,6 +8,9 @@ import { buildPdf, type PixelSource } from '@/export/pdf';
 import { createCmykConverter, type CmykConverter } from '@/export/cmyk';
 import { renderPng } from '@/export/png';
 import { exportBlocker } from '@/model/checks';
+import { splitForExport, type ExportPart } from '@/model/pages';
+import { outputKind, partFileName } from '@/export/output';
+import { makeZip } from '@/export/zip';
 import type { ExportOptions, ImageAsset, Sheet } from '@/model/types';
 import profileDataUrl from '@/assets/cmyk-profile.icc?inline';
 
@@ -17,9 +20,15 @@ export interface ExportRequest {
   options: ExportOptions;
 }
 
+/** A finished file: what to call it and its content. */
+export interface ExportFile {
+  name: string;
+  blob: Blob;
+}
+
 export type ExportMessage =
   | { type: 'progress'; done: number; total: number; stage: string }
-  | { type: 'done'; blob: Blob }
+  | { type: 'done'; files: ExportFile[] }
   | { type: 'error'; message: string };
 
 const post = (message: ExportMessage): void => self.postMessage(message);
@@ -64,29 +73,78 @@ const pixels: PixelSource = async (asset, width, height) => {
   }
 };
 
-async function run({ sheet, assets, options }: ExportRequest): Promise<Blob> {
-  const blocker = exportBlocker(sheet);
-  if (blocker) throw new Error(blocker);
-  const map = new Map(assets.map((a) => [a.id, a]));
-  if (options.format === 'png') {
-    return renderPng(sheet, map, { dpi: options.pngDpi, mirror: options.mirror }, (done, total) =>
-      post({ type: 'progress', done, total, stage: 'Drawing the PNG' }),
-    );
-  }
+type Progress = (done: number, total: number, stage: string) => void;
+
+const onProgress: Progress = (done, total, stage) => post({ type: 'progress', done, total, stage });
+
+/** Builds one PDF of the given sheets (one page each). */
+async function pdfOf(
+  sheets: Sheet[],
+  map: ReadonlyMap<string, ImageAsset>,
+  options: ExportOptions,
+  stage: string,
+): Promise<Blob> {
   let toCmyk: CmykConverter | undefined;
   if (options.color === 'cmyk') toCmyk = await createCmykConverter(profileBytes());
-  const bytes = await buildPdf(sheet, map, options, {
+  const bytes = await buildPdf(sheets, map, options, {
     pixels,
     ...(toCmyk ? { toCmyk } : {}),
-    onProgress: (done, total) =>
-      post({ type: 'progress', done, total, stage: 'Adding images to the PDF' }),
+    onProgress: (done, total) => onProgress(done, total, stage),
   });
   return new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/pdf' });
 }
 
+/** One file per part (a PDF or a PNG each), named `<name>-sheet-2-of-3`. */
+async function filePerPart(
+  parts: ExportPart[],
+  map: ReadonlyMap<string, ImageAsset>,
+  options: ExportOptions,
+): Promise<ExportFile[]> {
+  const files: ExportFile[] = [];
+  for (const part of parts) {
+    // "Sheet 2 of 3: adding images" for a split job, "Adding images" for one file.
+    const stage = (what: string): string =>
+      parts.length > 1
+        ? `Sheet ${part.number} of ${part.of}: ${what}`
+        : what[0]?.toUpperCase() + what.slice(1);
+    const blob =
+      options.format === 'png'
+        ? await renderPng(
+            part.sheet,
+            map,
+            { dpi: options.pngDpi, mirror: options.mirror },
+            (d, t) => onProgress(d, t, stage('drawing the PNG')),
+          )
+        : await pdfOf([part.sheet], map, options, stage('adding images'));
+    files.push({ name: partFileName(options.fileName, part, options.format), blob });
+  }
+  return files;
+}
+
+async function run({ sheet, assets, options }: ExportRequest): Promise<ExportFile[]> {
+  const blocker = exportBlocker(sheet);
+  if (blocker) throw new Error(blocker);
+  const map = new Map(assets.map((a) => [a.id, a]));
+  const { parts } = splitForExport(sheet);
+  const kind = outputKind(options, parts.length);
+  if (kind === 'pdf-pages') {
+    const blob = await pdfOf(
+      parts.map((p) => p.sheet),
+      map,
+      options,
+      'Adding images',
+    );
+    return [{ name: `${options.fileName}.pdf`, blob }];
+  }
+  const files = await filePerPart(parts, map, options);
+  if (kind !== 'zip') return files;
+  onProgress(0, 1, 'Packing the zip');
+  return [{ name: `${options.fileName}.zip`, blob: await makeZip(files) }];
+}
+
 self.addEventListener('message', (event: MessageEvent<ExportRequest>) => {
   run(event.data).then(
-    (blob) => post({ type: 'done', blob }),
+    (files) => post({ type: 'done', files }),
     (error: unknown) =>
       post({ type: 'error', message: error instanceof Error ? error.message : String(error) }),
   );

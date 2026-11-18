@@ -94,7 +94,8 @@ function shiftY(d: Design, dy: number): Design {
 /**
  * One long sheet to sheets of `pageLengthMm`: each design moves down by the gutters above the
  * sheet holding its top edge, crossing a split or not, so a crossing design stays across its
- * split (and is flagged) instead of landing unseen inside the next sheet.
+ * split (and is flagged) instead of landing unseen inside the next sheet. Locked designs move
+ * too: their place on the film does not change, only the gaps the editor draws between sheets.
  */
 export function toSplit(sheet: Sheet, pageLengthMm: number): Sheet {
   const settings: Settings = { ...sheet.settings, layout: 'split', pageLengthMm };
@@ -149,13 +150,14 @@ export function bandsFor(s: Settings): Band[] | null {
 
 /**
  * Where to put a design no free spot can hold: below everything on one long sheet, or at the
- * top of the first sheet after the ones in use (the checks then say why it does not fit).
+ * top of the first sheet after the ones in use. With all 50 sheets in use that is past the last
+ * sheet, never on top of another design; the checks then say why it does not fit.
  */
 export function fallbackTop(sheet: Sheet): number {
   if (sheet.settings.layout === 'single') {
     return contentLengthMm(sheet.designs) + sheet.settings.gapMm;
   }
-  return bandOf(Math.min(pageCount(sheet), MAX_PAGES - 1), sheet.settings).top;
+  return bandOf(Math.min(pageCount(sheet), MAX_PAGES), sheet.settings).top;
 }
 
 /** The sheet a design belongs to by its top edge (also when it crosses a split). */
@@ -166,4 +168,49 @@ export function bandHolding(d: Design, s: Settings): Band {
 /** Top of the sheet after the one holding `y` (the last sheet's own top past the cap). */
 export function nextBandTop(y: number, s: Settings): number {
   return bandOf(Math.min(MAX_PAGES - 1, bandIndex(y, s) + 1), s).top;
+}
+
+/** One file's worth of an export: a sheet of the job, as a one-long-sheet `Sheet`. */
+export interface ExportPart {
+  /** Position among the exported files, 1..of. */
+  number: number;
+  of: number;
+  /** The sheet's number in the editor (differs from `number` after an empty sheet). */
+  sheetNumber: number;
+  sheet: Sheet;
+}
+
+/**
+ * The parts to export. One long sheet is one part, as it is. A split job gives each non-empty
+ * sheet as its own one-long-sheet part: designs moved up to the sheet's top and a fixed length
+ * from `pageLengths` (the last one trimmed or full). Empty sheets are left out and listed by
+ * their editor number in `empty`; parts are numbered 1..K so no file number is missing.
+ */
+export function splitForExport(sheet: Sheet): { parts: ExportPart[]; empty: number[] } {
+  if (sheet.settings.layout === 'single') {
+    return { parts: [{ number: 1, of: 1, sheetNumber: 1, sheet }], empty: [] };
+  }
+  const lengths = pageLengths(sheet);
+  const pages = designsByPage(sheet);
+  const empty: number[] = [];
+  const used: Array<{ sheetNumber: number; sheet: Sheet }> = [];
+  pages.forEach((designs, index) => {
+    if (designs.length === 0) {
+      empty.push(index + 1);
+      return;
+    }
+    const top = bandOf(index, sheet.settings).top;
+    const settings: Settings = {
+      ...sheet.settings,
+      layout: 'single',
+      lengthMode: 'fixed',
+      fixedLengthMm: lengths[index] ?? sheet.settings.pageLengthMm,
+    };
+    used.push({
+      sheetNumber: index + 1,
+      sheet: { settings, designs: designs.map((d) => shiftY(d, -top)) },
+    });
+  });
+  const parts = used.map((u, i) => ({ number: i + 1, of: used.length, ...u }));
+  return { parts, empty };
 }

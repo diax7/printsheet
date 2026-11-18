@@ -5,7 +5,7 @@ import { autoArrange, moveOntoSheets, placeCopies } from '@/model/arrange';
 import { findIssues } from '@/model/checks';
 import { footprint } from '@/model/geometry';
 import { Packer } from '@/model/packer';
-import { PAGE_GUTTER_MM, bandsFor, pageOf } from '@/model/pages';
+import { MAX_PAGES, PAGE_GUTTER_MM, bandsFor, pageOf } from '@/model/pages';
 import {
   DEFAULT_SETTINGS,
   type Design,
@@ -136,5 +136,16 @@ describe('duplicate in a split job', () => {
     const s = split([design('a', 0, 300, { widthMm: 500 })]);
     const copy = duplicateDesigns(s, ['a'], () => 'copy').sheet.designs[1] as Design;
     expect(footprint(copy).minY).toBeCloseTo(305, 6);
+  });
+});
+
+describe('moveOntoSheets with every sheet full', () => {
+  it('leaves the sheet unchanged, so the app can say there is no room', () => {
+    const full = Array.from({ length: MAX_PAGES }, (_, i) =>
+      design(`full${i}`, i * (100 + G), 100, { widthMm: 580, xMm: 290 }),
+    );
+    const crossing = design('cross', 80, 50, { widthMm: 50, xMm: 30 });
+    const s = split([...full, crossing], { pageLengthMm: 100 });
+    expect(moveOntoSheets(s, ['cross'])).toBe(s);
   });
 });

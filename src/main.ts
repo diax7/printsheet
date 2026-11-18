@@ -73,7 +73,12 @@ const layoutControls = mountLayoutControls(store, {
       12000,
       {
         label: `Move ${ids.length === 1 ? 'it' : 'them'} onto a sheet`,
-        run: () => store.commit(moveOntoSheets(store.get().sheet, ids)),
+        run: () => {
+          const sheet = store.get().sheet;
+          const next = moveOntoSheets(sheet, ids);
+          if (next === sheet) toast('No sheet has room for them. Make the sheets longer.', 'error');
+          else store.commit(next);
+        },
       },
     ),
 });

@@ -1,5 +1,5 @@
 /**
- * The PDF export. One page, exactly the sheet's size. Each image is embedded once (at its
+ * The PDF export. One page per sheet, each exactly its sheet's size. Each image is embedded once (at its
  * original resolution, or reduced to the chosen limit) and every design that uses it is drawn
  * with its own transform, so the sheet is never flattened into one picture. Transparency is a
  * lossless soft mask, so DTF software sees exactly where ink goes. Colour is stored either
@@ -183,12 +183,24 @@ function drawDesigns(
   page.pushOperators(...ops);
 }
 
+/**
+ * The PDF: one page per sheet (one page for one long sheet), each exactly its sheet's size. Each
+ * image is embedded once for the whole file, at the resolution its largest placement on any page
+ * needs, and every page that uses it refers to that one copy.
+ *
+ * Args:
+ *   pages: The sheets, in page order (from `splitForExport` for a split job).
+ *   assets: Every image the designs use.
+ *   opts: Colour, compression, image limit, mirror and title.
+ *   deps: Pixel reader, CMYK converter and progress callback.
+ */
 export async function buildPdf(
-  sheet: Sheet,
+  pages: readonly Sheet[],
   assets: ReadonlyMap<string, ImageAsset>,
   opts: PdfOptions,
   deps: PdfDeps,
 ): Promise<Uint8Array> {
+  if (pages.length === 0) throw new Error('There is no sheet to put in the PDF.');
   // updateMetadata: false stops pdf-lib from overwriting the producer with its own name on save.
   const doc = await PDFDocument.create({ updateMetadata: false });
   const now = new Date();
@@ -197,35 +209,36 @@ export async function buildPdf(
   doc.setCreator('PrintSheet');
   doc.setCreationDate(now);
   doc.setModificationDate(now);
-  const lengthMm = Math.max(sheetLengthMm(sheet), contentLengthMm(sheet.designs));
-  const page = doc.addPage([mmToPt(sheet.settings.sheetWidthMm), mmToPt(lengthMm)]);
 
   const byAsset = new Map<string, Design[]>();
-  for (const d of sheet.designs) {
+  for (const d of pages.flatMap((p) => p.designs)) {
     if (!assets.has(d.assetId)) throw new Error(`The image for "${d.name}" is missing`);
     byAsset.set(d.assetId, [...(byAsset.get(d.assetId) ?? []), d]);
   }
-
-  // Keep the PDFName itself: its text form starts with "/", and drawObject would add another.
-  const names = new Map<string, PDFName>();
+  const refs = new Map<string, PDFRef>();
   let done = 0;
   for (const [assetId, placements] of byAsset) {
     const asset = assets.get(assetId) as ImageAsset;
-    const ref = await embedImage(
-      doc,
-      asset,
-      embedSize(asset, placements, opts.pdfMaxDpi),
-      opts,
-      deps,
-    );
-    names.set(assetId, page.node.newXObject('Im', ref));
+    const size = embedSize(asset, placements, opts.pdfMaxDpi);
+    refs.set(assetId, await embedImage(doc, asset, size, opts, deps));
     deps.onProgress?.(++done, byAsset.size);
   }
 
-  drawDesigns(
-    page,
-    sheet.designs.map((design) => ({ design, name: names.get(design.assetId) as PDFName })),
-    opts,
-  );
+  for (const sheet of pages) {
+    const lengthMm = Math.max(sheetLengthMm(sheet), contentLengthMm(sheet.designs));
+    const page = doc.addPage([mmToPt(sheet.settings.sheetWidthMm), mmToPt(lengthMm)]);
+    // Keep the PDFName itself: its text form starts with "/", and drawObject would add another.
+    const names = new Map<string, PDFName>();
+    for (const d of sheet.designs) {
+      if (!names.has(d.assetId)) {
+        names.set(d.assetId, page.node.newXObject('Im', refs.get(d.assetId) as PDFRef));
+      }
+    }
+    drawDesigns(
+      page,
+      sheet.designs.map((design) => ({ design, name: names.get(design.assetId) as PDFName })),
+      opts,
+    );
+  }
   return doc.save();
 }

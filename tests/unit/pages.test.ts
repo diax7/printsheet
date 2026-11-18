@@ -9,6 +9,7 @@ import {
   pageCount,
   pageLengths,
   pageOf,
+  splitForExport,
   toSingle,
   toSplit,
 } from '@/model/pages';
@@ -161,5 +162,37 @@ describe('switching layout', () => {
   it('never shifts a design more than the last sheet allows', () => {
     const out = toSplit(sheet([design('a', 900_000)]), 100);
     expect(top(out.designs[0]) - 900_000).toBeCloseTo((MAX_PAGES - 1) * G, 6);
+  });
+});
+
+describe('splitForExport', () => {
+  it('gives one long sheet as a single part, unchanged', () => {
+    const s = sheet([design('a', 0)]);
+    const { parts, empty } = splitForExport(s);
+    expect(parts).toEqual([{ number: 1, of: 1, sheetNumber: 1, sheet: s }]);
+    expect(empty).toEqual([]);
+  });
+
+  it('gives each non-empty sheet as a one-long-sheet part, numbered 1..K, empty ones named', () => {
+    const s = split([design('a', 10, 900), design('c', 2 * (1000 + G) + 5, 300)]);
+    const { parts, empty } = splitForExport(s);
+    expect(parts.map((p) => [p.number, p.of, p.sheetNumber])).toEqual([
+      [1, 2, 1],
+      [2, 2, 3],
+    ]);
+    expect(empty).toEqual([2]);
+    const second = parts[1]?.sheet as Sheet;
+    expect(second.settings).toMatchObject({
+      layout: 'single',
+      lengthMode: 'fixed',
+      fixedLengthMm: 310,
+    });
+    expect(top(second.designs[0])).toBeCloseTo(5, 6);
+    expect(parts[0]?.sheet.settings.fixedLengthMm).toBe(1000);
+  });
+
+  it('keeps the last sheet full length when asked', () => {
+    const s = split([design('a', 0, 200)], { lastPage: 'full' });
+    expect(splitForExport(s).parts[0]?.sheet.settings.fixedLengthMm).toBe(1000);
   });
 });

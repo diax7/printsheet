@@ -35,6 +35,7 @@ export const DEFAULT_PREFS: Prefs = {
     pngDpi: 300,
     pdfMaxDpi: 'original',
     pdfCompression: 'compact',
+    splitOutput: 'zip',
     mirror: false,
   },
 };
@@ -88,6 +89,9 @@ export function loadPrefs(): Prefs {
         : d.pngDpi,
       pdfMaxDpi: e['pdfMaxDpi'] === 300 || e['pdfMaxDpi'] === 600 ? e['pdfMaxDpi'] : 'original',
       pdfCompression: e['pdfCompression'] === 'lossless' ? 'lossless' : d.pdfCompression,
+      splitOutput: (['zip', 'pdf-pages', 'files'] as const).includes(e['splitOutput'] as never)
+        ? (e['splitOutput'] as ExportOptions['splitOutput'])
+        : d.splitOutput,
       mirror: e['mirror'] === true,
     },
   };

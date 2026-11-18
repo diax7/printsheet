@@ -7,7 +7,7 @@
 import { footprint, type Box } from '@/model/geometry';
 import { normalizeAngle } from '@/model/ops';
 import { Packer } from '@/model/packer';
-import { bandsFor, filmLengthMm, offSheetReason } from '@/model/pages';
+import { bandsFor, fallbackTop, filmLengthMm, offSheetReason } from '@/model/pages';
 import type { Design, Sheet } from '@/model/types';
 
 export interface ArrangeOptions {
@@ -69,11 +69,15 @@ function fill(
         best = { design: option, spot };
       }
     }
-    // A design wider than the sheet in every orientation is placed at the left edge below
-    // everything, where the "outside" warning will point it out.
+    // A design that fits nowhere is placed at the left edge below everything (one long sheet)
+    // or at the top of the first sheet after those in use, where a warning points it out.
+    const fallback =
+      sheet.settings.layout === 'split'
+        ? fallbackTop({ ...sheet, designs: [...fixed, ...placed.values()] })
+        : lowest;
     const result = best
       ? moveTo(best.design, best.spot)
-      : moveTo(d, { minX: 0, minY: lowest, maxX: 0, maxY: 0 });
+      : moveTo(d, { minX: 0, minY: fallback, maxX: 0, maxY: 0 });
     const box = footprint(result);
     packer.add(box);
     lowest = Math.max(lowest, box.maxY + gap);
@@ -153,6 +157,9 @@ export function moveOntoSheets(sheet: Sheet, ids: readonly string[]): Sheet {
   const moving = sheet.designs.filter(isMoving);
   if (moving.length === 0) return sheet;
   const fixed = sheet.designs.filter((d) => !isMoving(d));
-  const byId = new Map(fill(moving, fixed, sheet, false).map((d) => [d.id, d]));
+  const placed = fill(moving, fixed, sheet, false);
+  // Nothing found room (every sheet full): leave the sheet as it was, so no empty undo step.
+  if (placed.every((d) => offSheetReason(d, sheet.settings) !== null)) return sheet;
+  const byId = new Map(placed.map((d) => [d.id, d]));
   return { ...sheet, designs: sheet.designs.map((d) => byId.get(d.id) ?? d) };
 }
