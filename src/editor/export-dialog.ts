@@ -1,5 +1,5 @@
 /**
- * The export dialog: format, colour, resolution, mirror and file name, with a summary of what
+ * The export dialog: format, colour, file size, resolution, mirror and file name, with a summary of what
  * will be produced. Problems that would spoil the print block the export with the reason.
  */
 import { exportBlocker, findIssues } from '@/model/checks';
@@ -57,7 +57,7 @@ function notesText(sheet: Sheet, opts: ExportOptions): string {
   }
   if (opts.format === 'pdf' && opts.color === 'cmyk') {
     notes.push(
-      "CMYK uses a standard press profile (FOGRA39), not your printer's. RGB lets the print shop's software use its own printer profile, which usually gives better colour.",
+      "CMYK uses a standard press profile (FOGRA39), not your printer's. RGB lets the print shop's software use its own printer profile, which usually gives better colour. CMYK files are always lossless, so they are larger.",
     );
   }
   notes.push(
@@ -151,6 +151,23 @@ function buildOptions(
       set('color'),
     ),
   );
+  const compression = optionRow(
+    'File size',
+    radioGroup<ExportOptions['pdfCompression']>(
+      'compression',
+      'File size',
+      [
+        ['compact', 'Compact'],
+        ['lossless', 'Lossless'],
+      ],
+      opts.pdfCompression,
+      set('pdfCompression'),
+    ),
+    el('p', {
+      class: 'hint',
+      text: 'Compact stores colours as high-quality JPEG and keeps every edge exact: about a quarter of the size, easy to send. Lossless keeps every pixel.',
+    }),
+  );
   const quality = optionRow(
     'Image quality',
     radioGroup<ExportOptions['pdfMaxDpi']>(
@@ -193,10 +210,12 @@ function buildOptions(
   );
   const byFormat = (): void => {
     color.setVisible(opts.format === 'pdf');
+    // CMYK is always lossless (a JPEG cannot be made in CMYK here), so the choice is hidden.
+    compression.setVisible(opts.format === 'pdf' && opts.color === 'rgb');
     quality.setVisible(opts.format === 'pdf');
     dpi.setVisible(opts.format === 'png');
   };
-  return { rows: [format, color, quality, dpi, mirror], byFormat };
+  return { rows: [format, color, compression, quality, dpi, mirror], byFormat };
 }
 
 export function openExportDialog(

@@ -110,6 +110,7 @@ export async function exportFile(
     color?: 'rgb' | 'cmyk';
     dpi?: number;
     quality?: 'original' | '600' | '300';
+    compression?: 'compact' | 'lossless';
     mirror?: boolean;
   },
 ): Promise<Download> {
@@ -119,6 +120,8 @@ export async function exportFile(
   await dialog.locator(`[data-group="format"][data-value="${options.format}"]`).click();
   if (options.color)
     await dialog.locator(`[data-group="color"][data-value="${options.color}"]`).click();
+  if (options.compression)
+    await dialog.locator(`[data-group="compression"][data-value="${options.compression}"]`).click();
   if (options.dpi) await dialog.locator(`[data-group="dpi"][data-value="${options.dpi}"]`).click();
   if (options.quality)
     await dialog.locator(`[data-group="quality"][data-value="${options.quality}"]`).click();

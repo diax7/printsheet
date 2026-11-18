@@ -58,12 +58,15 @@ export interface Preset {
 
 export type PngDpi = 150 | 300 | 360 | 600;
 export type PdfMaxDpi = 'original' | 600 | 300;
+/** Compact stores RGB colour as high-quality JPEG; lossless keeps every pixel. Alpha is always exact. */
+export type PdfCompression = 'compact' | 'lossless';
 
 export interface ExportOptions {
   format: 'pdf' | 'png';
   color: 'rgb' | 'cmyk';
   pngDpi: PngDpi;
   pdfMaxDpi: PdfMaxDpi;
+  pdfCompression: PdfCompression;
   mirror: boolean;
   fileName: string;
 }

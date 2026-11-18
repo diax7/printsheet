@@ -94,6 +94,11 @@ no pricing.
       (FOGRA39) and the dialog says it is a generic conversion; RGB lets the shop's software
       use its own printer profile.
     - PNG resolution: 150, 300 (default), 360 or 600 DPI; DPI written into the file.
+    - PDF file size (RGB): **Compact** (default; amended v3, owner's choice after a 69.6 MB
+      export) stores colour as JPEG at quality 92 with full colour resolution (4:4:4) and a
+      lossless soft mask, with the colour under transparency spread from the design so edges do
+      not darken; **Lossless** keeps every pixel. CMYK is always lossless. Lossless images and
+      PNG exports use PNG row filters (Paeth).
     - PDF image quality: keep original resolution (default), or limit to 600 or 300 DPI to make
       large files smaller.
     - Mirror (off by default).
@@ -122,7 +127,8 @@ no pricing.
 ## Anti-goals
 
 - The printed size differs from the size shown on screen.
-- The export loses resolution (e.g. flattening the PDF into a low-resolution image).
+- The export loses resolution (e.g. flattening the PDF into a low-resolution image), or the
+  compact mode changes anything visible in print: edges, transparency or colour detail.
 - Images uploaded anywhere.
 - The CMYK option presented as printer-accurate.
 - Silent data loss (a failed autosave, a project file that does not reopen what was saved).
