@@ -1453,6 +1453,15 @@ progress {
   .topbar {
     touch-action: manipulation;
   }
+  /*
+   * One finger still scrolls the sheet, but a pinch no longer zooms the whole page, until the
+   * phase 3 gestures take the canvas over. Fabric writes touch-action on the canvases itself,
+   * so this has to win over its inline style.
+   */
+  .upper-canvas,
+  .lower-canvas {
+    touch-action: pan-x pan-y !important;
+  }
   /* The busy message, moved over the sheet, floats under the top bar. */
   .busy {
     position: absolute;

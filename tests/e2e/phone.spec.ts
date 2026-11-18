@@ -138,3 +138,14 @@ test('Escape in the right-click menu gives focus back to the sheet, as the bar i
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(page.locator('#scroller')).toBeFocused();
 });
+
+test('the canvas lets a finger scroll but not pinch-zoom the page', async ({ page }) => {
+  // Until the gestures of phase 3, one finger scrolls the sheet; the page itself must not zoom.
+  const actions = await page.evaluate(() =>
+    ['.upper-canvas', '.lower-canvas'].map((selector) => {
+      const canvas = document.querySelector(selector);
+      return canvas ? getComputedStyle(canvas).touchAction : 'missing';
+    }),
+  );
+  expect(actions).toEqual(['pan-x pan-y', 'pan-x pan-y']);
+});
