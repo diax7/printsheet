@@ -111,6 +111,21 @@ test('a long Arrange shows its progress, and Stop keeps the best layout so far',
   expect(await designs(page)).toEqual(before);
 });
 
+test('a result for a sheet that changed meanwhile is dropped', async ({ page }) => {
+  await ells(page, 14);
+  // Start Arrange and undo the copies in the same instant, before the dialog can block edits.
+  await page.evaluate(() => {
+    document.getElementById('arrange')?.click();
+    document.getElementById('undo')?.click();
+  });
+  await expect(page.locator('.toast.error')).toContainText('The sheet changed while Arrange');
+  await expect(page.locator('#arrange-dialog')).toBeHidden();
+  expect(await designs(page)).toHaveLength(1);
+  // The dropped result left no undo step behind: redo still brings the copies back.
+  await page.keyboard.press('Control+y');
+  expect(await designs(page)).toHaveLength(14);
+});
+
 test('a sheet restored after a reload gets its shapes back', async ({ page }) => {
   await ells(page, 2);
   await arrange(page);
