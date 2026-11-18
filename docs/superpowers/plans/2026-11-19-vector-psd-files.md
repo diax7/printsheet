@@ -339,6 +339,109 @@ worker) and `src/editor/pick-dialog.ts`. Modify:
   against itself. The owner is asked for one real Photoshop file, which is tested locally and
   never committed (public repo).
 
+## Revisions after the CTO plan review (83/100). Where they differ, these replace the phase text above
+
+**Required.**
+- **R1, DPI per export (M1).**
+  - **Rule.** A vector is rendered at the export's own DPI: `options.pngDpi` (150, 300, 360 or
+    600) for PNG, and `pdfMaxDpi` for PDF, where `original` means 300. The export dialog says
+    "Vectors are drawn at 300 DPI" when `original` is chosen.
+  - **`vectorRenderSize(asset, designs, dpi): { widthPx; heightPx; clampedDpi? }`** is a pure
+    function in `src/vector/render-size.ts`. It takes the largest copy on both axes, clamps to
+    the limits, and is unit-tested.
+- **R2, a sharpness test that can fail (M2).**
+  - **Unit.** `vectorRenderSize` is unit-tested.
+  - **E2E.** A 400 mm SVG design exported as PDF at the 600 limit embeds an image about
+    9449 px wide, read with pdf-lib. The 4096 base would give 4096.
+  - **Edge test.** If an edge test is kept, it uses at least a 3x upscale.
+  - **Proof.** Each test is run once with the re-render switched off, and the failure is
+    recorded in the phase report.
+- **R3, haze (M3).** Re-rendered pixels go through `clearFaintPixels` before the blank check, so
+  the print matches the screen and the ink mask.
+- **R4, one copy of each source file (M4).**
+  - **Asset field.** `VectorSource` holds `sourceId` (a hash of the original bytes) instead of
+    `blob`.
+  - **Where sources live.** The sources live once each:
+    - autosave key `source:<id>`;
+    - project header `sources[]`, with its own byte ranges inside `checkNoOverlap`;
+    - in memory, a `Map<sourceId, Blob>` beside the assets.
+  - **Clean-up.** Autosave clean-up keeps the sources of the assets it keeps.
+  - **Vector ids.** `vec-<sourceId>-p<page>` (this also covers the id nit).
+- **R5, PSD clipping (M5).**
+  - **Rows.** Clipped layers fold into their base layer's row and never get a row of their own.
+  - **Drawing.** The base's opacity and mask apply to the whole clip group. Fill opacity applies
+    only to the base's own pixels. Each clipped layer draws `source-atop` onto the base buffer
+    with its own opacity.
+- **R6, vector masks (M6), settled with the owner's real files.** In two logo files, all 11 shape
+  layers already store the drawn shape (49% opaque, 1% soft edge). A vector mask on a pixel
+  layer without `vectorFill` gets the note "Vector mask not included"; there is no path drawing.
+
+**Recommended, taken.**
+- **R7, export dialog busy state (m1).** One busy handle covers "Drawing vectors" and the
+  export. Its `cancel` aborts the render, then the worker. Export stays disabled, and Escape or
+  Cancel stop both.
+- **R8, versions (m2).**
+  - **`formatVersion(sheet, assets)`** is `max(split ? 2 : 1, anyVector ? 3 : 1)`, and
+    `PROJECT_VERSION` becomes 3.
+  - **`checkEntry`** validates `format` (the enum) in Phase A and the vector fields in Phase B:
+    - `type` is one of the enum values;
+    - `page` is an integer of at least 1;
+    - `crop` is within 0..1 with w and h above 0;
+    - `sizeMm` is finite and within `MIN_SIZE_MM`..`MAX_SIZE_MM`;
+    - `sourceId` names a source in the header.
+  - **Release note.** Rolling back to an older build refuses a v3 autosave; this goes in the
+    release notes.
+- **R9, SVG render (m3).** The root gets the target pixel size as width and height, and a
+  `viewBox` set to the crop region with `preserveAspectRatio="none"`. It is drawn at 0,0. A
+  SecurityError on read (a tainted canvas, `<foreignObject>` in Safari) becomes *"<name> can't be
+  drawn here (it contains embedded HTML)."*
+- **R10, pdf.js (m4).**
+  - **Options:** `stopAtErrors: true` and `intent: 'print'`, with the print optional-content
+    config.
+  - **Page size:** from `page.getViewport({ scale: 1 })`.
+  - **Passwords:** only a `PasswordException` is refused.
+  - **Fonts:** a toast when fonts are not embedded.
+  - **Test file:** an embedded-font PDF in the "served" tests.
+- **R11, phone canvas limits (m5).**
+  - **Retry.** A blank re-render is halved and retried, down to the base size, with the "drawn
+    at N DPI" note.
+  - **WebKit check.** Each phase runs a local WebKit check (import, export) before release.
+    There is no WebKit in CI, since it adds minutes for one browser that is checked by hand
+    anyway; this is a ruling.
+- **R12, PSD decode budget (m6).** The structure read adds up the layer and mask areas × 4. Over
+  1 GB, the file is refused: *"This PSD has too many large layers to open here..."*.
+- **R13, unknown files (m8).** `detectFormat` returns `unknown` for bytes it does not name, and
+  those go to the decoder as today (BMP, AVIF and ICO keep working). Only the named cases are
+  refused.
+- **R14, file lists and boundaries (m9).**
+  - **Inspector.** `inspector.ts` shows the vector text in place of the DPI line.
+  - **Orchestration.** The `main.ts` orchestration (toasts, the `MAX_DESIGNS` cut) is in
+    phases B to D.
+  - **Boundary.** The picker reaches `importFiles` as a `pick` callback from `main.ts`, so
+    `src/image` never imports `src/editor`.
+- **R15, picker (m10, m12).**
+  - **Modal everywhere.** The picker is a modal `<dialog>` on every screen, styled as a sheet
+    on phones. Closing it means Cancel.
+  - **Long lists.** Thumbnails render a few at a time.
+  - **Add count.** The count respects the room left under `MAX_DESIGNS`.
+  - **Background note.** A PSD row without transparency gets "No transparency: prints as a
+    block".
+- **R16, Illustrator SVG (m11).** An SVG with the `Adobe Illustrator` generator comment reads
+  `px` as 72 per inch.
+- **R17, SVG detection (m13).** Detection handles a BOM, an `<?xml` prolog, leading comments and
+  a DOCTYPE. `.svgz` (`1F 8B`) is refused: *"Compressed SVG (.svgz) can't be opened. Save it as
+  a plain SVG."*
+
+**Nits, taken.**
+- GIF gets a badge.
+- The base render is sized by area: 16 MP, longest side at most 8192.
+- Thumbnail object URLs are revoked.
+- **Ruling:** pdf-lib `embedPage` (a native vector inside the PDF export) is not used, because
+  it would bypass the CMYK and soft-mask paths.
+
+**Stale.** The CTO's conflict note about `editor/ux` and `arrange/shape-nesting` no longer
+applies: both are merged into build/v1.
+
 ## Review focus (what the tests above do not fully pin)
 
 1. **Memory on a phone.** A large PDF page or PSD decoded in Safari can fail without an error.
