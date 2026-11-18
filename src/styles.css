@@ -343,6 +343,10 @@ select {
 .panel-right {
   grid-area: right;
   border-inline-start: 1px solid var(--line);
+}
+
+/* The inspector keeps its own spacing wherever it is shown (the right panel, a phone sheet). */
+.inspector {
   padding: 16px;
 }
 
