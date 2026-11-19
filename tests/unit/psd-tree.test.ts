@@ -72,6 +72,25 @@ describe('psdTree', () => {
     expect(tree[0]).toMatchObject({ widthPx: 60, heightPx: 30 });
   });
 
+  it('measures only what lies on the page, however far a layer reaches outside it', () => {
+    const tree = psdTree(
+      roundTrip([
+        {
+          name: 'Far apart',
+          children: [
+            layer('Near', { left: 10, top: 10, right: 30, bottom: 40 }),
+            layer('Away', { left: 900_000, top: 10, right: 900_020, bottom: 40 }),
+          ],
+        },
+        layer('Edge', { left: 180, top: 10, right: 260, bottom: 40, imageData: pixels(80, 30) }),
+      ]),
+    );
+    expect(tree.map((n) => [n.label, n.widthPx, n.heightPx])).toEqual([
+      ['Edge', 20, 30],
+      ['Far apart', 20, 30],
+    ]);
+  });
+
   it('offers a folder whose layers are all hidden only layer by layer', () => {
     const tree = psdTree(
       roundTrip([{ name: 'Hidden set', children: [layer('A', { hidden: true })] }]),
@@ -165,9 +184,12 @@ describe('blendOperation', () => {
 describe('psdRefusal', () => {
   const ok: Psd = { width: 4000, height: 3000, colorMode: 3, bitsPerChannel: 8, children: [] };
 
-  it('accepts an 8-bit RGB or grayscale file', () => {
+  it('accepts an 8-bit RGB file', () => {
     expect(psdRefusal(ok)).toBeNull();
-    expect(psdRefusal({ ...ok, colorMode: 1 })).toBeNull();
+  });
+
+  it('refuses grayscale too: only RGB files are read here', () => {
+    expect(psdRefusal({ ...ok, colorMode: 1 })).toContain('is in Grayscale');
   });
 
   it('refuses CMYK and other colour modes with the menu to fix it', () => {

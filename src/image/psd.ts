@@ -87,9 +87,10 @@ function decodedBytes(psd: Psd): number {
 
 /** Why a PSD (read without its pixels) cannot be opened, or null when it can. */
 export function psdRefusal(psd: Psd): string | null {
-  if (psd.colorMode !== RGB && psd.colorMode !== GRAYSCALE) {
-    const mode =
-      psd.colorMode === CMYK ? 'is in CMYK' : 'uses a colour mode that cannot be opened here';
+  // Only RGB is read: the printer works in colour, and other modes' layers are not tested here.
+  if (psd.colorMode !== RGB) {
+    const named: Record<number, string> = { [CMYK]: 'is in CMYK', [GRAYSCALE]: 'is in Grayscale' };
+    const mode = named[psd.colorMode ?? -1] ?? 'uses a colour mode that cannot be opened here';
     return `This PSD ${mode}. In Photoshop choose Image > Mode > RGB Color and save again.`;
   }
   if (psd.bitsPerChannel !== undefined && psd.bitsPerChannel !== 8) {
@@ -188,26 +189,38 @@ export interface Box {
   h: number;
 }
 
-export function layerBox(layer: Layer): Box {
-  const x = layer.left ?? 0;
-  const y = layer.top ?? 0;
-  return { x, y, w: Math.max(0, (layer.right ?? 0) - x), h: Math.max(0, (layer.bottom ?? 0) - y) };
+/** The page a PSD's layers are drawn on (its size is within the image limits). */
+export interface Page {
+  width: number;
+  height: number;
 }
 
 /**
- * The box around what a layer or folder draws: a layer's own box, a folder's around its visible
- * layers (the file gives folders no box of their own). Null when it draws nothing.
+ * The part of a layer's box that lies on the page. A file may place a layer anywhere, even far
+ * outside the page; Photoshop shows only what is on it, and nothing here may grow past it.
  */
-export function contentBox(layer: Layer): Box | null {
+export function layerBox(layer: Layer, page: Page): Box {
+  const x = Math.max(0, layer.left ?? 0);
+  const y = Math.max(0, layer.top ?? 0);
+  const right = Math.min(page.width, layer.right ?? 0);
+  const bottom = Math.min(page.height, layer.bottom ?? 0);
+  return { x, y, w: Math.max(0, right - x), h: Math.max(0, bottom - y) };
+}
+
+/**
+ * The box around what a layer or folder draws on the page: a layer's own box, a folder's around
+ * its visible layers (the file gives folders no box of their own). Null when it draws nothing.
+ */
+export function contentBox(layer: Layer, page: Page): Box | null {
   if (!layer.children) {
-    const box = layerBox(layer);
+    const box = layerBox(layer, page);
     return box.w > 0 && box.h > 0 ? box : null;
   }
   let box: Box | null = null;
   const children = layer.children;
   for (const [index, child] of children.entries()) {
     if (child.hidden || !printsAt(children, index)) continue;
-    const b = contentBox(child);
+    const b = contentBox(child, page);
     if (!b) continue;
     if (!box) {
       box = { ...b };
@@ -224,9 +237,16 @@ export function contentBox(layer: Layer): Box | null {
 }
 
 /** A folder's row: added merged, or (when all its layers are hidden) only layer by layer. */
-function folderNode(layer: Layer, id: string, label: string, top: boolean): PsdNode {
-  const box = contentBox(layer);
-  const children = nodes(layer.children ?? [], id, false);
+function folderNode(
+  layer: Layer,
+  id: string,
+  label: string,
+  top: boolean,
+  page: Page,
+): PsdNode | null {
+  const box = contentBox(layer, page);
+  const children = nodes(layer.children ?? [], id, false, page);
+  if (!box && !children.length) return null;
   if (!box) {
     return {
       id,
@@ -253,20 +273,22 @@ function folderNode(layer: Layer, id: string, label: string, top: boolean): PsdN
 }
 
 /** The rows for `layers` (in the file's order), shown top first as in Photoshop. */
-function nodes(layers: readonly Layer[], path: string, top: boolean): PsdNode[] {
+function nodes(layers: readonly Layer[], path: string, top: boolean, page: Page): PsdNode[] {
   const out: PsdNode[] = [];
   layers.forEach((layer, index) => {
     if (!printsAt(layers, index)) return;
     const id = path ? `${path}/${index}` : String(index);
     const label = layer.name?.trim() || 'Unnamed layer';
     if (layer.children) {
-      out.push(folderNode(layer, id, label, top));
+      const folder = folderNode(layer, id, label, top, page);
+      if (folder) out.push(folder);
       return;
     }
+    const { w, h } = layerBox(layer, page);
+    if (w === 0 || h === 0) return;
     const clipped = clippedTo(layers, index).filter((c) => !c.hidden && !c.adjustment);
     const notes = new Set([...layerNotes(layer), ...clipped.flatMap(layerNotes)]);
     if (isOpaque(layer.imageData)) notes.add(OPAQUE_NOTE);
-    const { w, h } = layerBox(layer);
     out.push({
       id,
       label,
@@ -284,7 +306,7 @@ function nodes(layers: readonly Layer[], path: string, top: boolean): PsdNode[] 
 export function psdTree(psd: Psd): PsdNode[] {
   // A solid layer covering the whole page is a background: it would print as a block of film,
   // so it starts unticked (its note says why).
-  return nodes(psd.children ?? [], '', true).map((node) =>
+  return nodes(psd.children ?? [], '', true, psd).map((node) =>
     node.kind === 'layer' &&
     node.widthPx >= psd.width &&
     node.heightPx >= psd.height &&

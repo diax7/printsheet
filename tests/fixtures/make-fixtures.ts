@@ -203,6 +203,25 @@ function writePsdFixtures(): void {
       writePsd({ ...doc, children: layers.slice(0, 2), imageResources: { versionInfo } }),
     ),
   );
+  // A solid base with a 50% grey layer clipped to it in Multiply (it must darken the base, not
+  // cover it), and a layer that runs off the right edge of the page.
+  writeFileSync(
+    join(OUT, 'blend.psd'),
+    new Uint8Array(
+      writePsd({
+        ...doc,
+        children: [
+          psdLayer('Base', 10, 10, 40, 40, { imageData: solid(40, 40, [200, 100, 50, 255]) }),
+          psdLayer('Shade', 10, 10, 40, 40, {
+            clipping: true,
+            blendMode: 'multiply',
+            imageData: solid(40, 40, [128, 128, 128, 255]),
+          }),
+          psdLayer('Edge', 180, 60, 80, 20),
+        ],
+      }),
+    ),
+  );
   // The colour mode is the big-endian number at bytes 24 and 25 of the header; 4 is CMYK.
   const cmyk = new Uint8Array(writePsd({ ...doc, children: layers.slice(0, 1) }));
   cmyk[24] = 0;
