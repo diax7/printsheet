@@ -1,7 +1,10 @@
 /**
  * The sheet model. Every length is in millimetres; the screen is only a view of this.
  */
-import type { FileFormat } from '@/image/format';
+
+/** The kinds of file a design can come from, for its badge. */
+export const FILE_FORMATS = ['png', 'jpg', 'webp', 'gif', 'svg', 'pdf', 'ai', 'psd'] as const;
+export type FileFormat = (typeof FILE_FORMATS)[number];
 
 /**
  * An uploaded image after trimming. `blob` is the full-resolution trimmed PNG (8-bit sRGB, every

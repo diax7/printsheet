@@ -7,7 +7,8 @@ import ImportWorker from '@/image/import-worker?worker&inline';
 import type { ImportRequest, ImportResponse } from '@/image/import-worker';
 import { withSum, type ShapeMask } from '@/model/mask';
 import type { ImageAsset } from '@/model/types';
-import { detectFormat, FORMAT_HEAD_BYTES, type FileFormat } from '@/image/format';
+import { detectFormat, FORMAT_HEAD_BYTES } from '@/image/format';
+import type { FileFormat } from '@/model/types';
 
 let worker: Worker | null = null;
 let nextId = 1;

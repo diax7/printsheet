@@ -12,7 +12,8 @@
  */
 import { validateSheetLenient } from '@/model/validate';
 import type { ImageAsset, Sheet } from '@/model/types';
-import { isFileFormat, type FileFormat } from '@/image/format';
+import { isFileFormat } from '@/image/format';
+import type { FileFormat } from '@/model/types';
 
 export const PROJECT_MAGIC = 'PSHEET01';
 /**

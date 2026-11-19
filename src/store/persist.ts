@@ -19,7 +19,8 @@ import {
 import { validateSheetLenient } from '@/model/validate';
 import { formatVersion, PROJECT_VERSION } from '@/store/project-file';
 import type { ImageAsset, Sheet } from '@/model/types';
-import { isFileFormat, type FileFormat } from '@/image/format';
+import { isFileFormat } from '@/image/format';
+import type { FileFormat } from '@/model/types';
 
 const DB = 'printsheet';
 const SHEET_KEY = 'sheet';
