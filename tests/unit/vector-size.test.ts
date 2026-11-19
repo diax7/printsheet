@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { baseRenderSize, cropViewBox, retargetSvg } from '@/vector/svg';
-import { vectorRenderSize } from '@/vector/render-size';
+import { vectorExportDpi, vectorRenderSize } from '@/vector/render-size';
 import { svgSize } from '@/vector/svg-size';
 import { MAX_IMPORT_AREA, MAX_IMPORT_SIDE } from '@/image/limits';
 import type { Design } from '@/model/types';
@@ -103,6 +103,14 @@ describe('vectorRenderSize', () => {
     expect((size?.widthPx ?? 0) * (size?.heightPx ?? 0)).toBeLessThanOrEqual(MAX_IMPORT_AREA);
     expect(size?.clampedDpi).toBeGreaterThan(200);
     expect(size?.clampedDpi).toBeLessThan(260);
+  });
+
+  it('draws at the PNG DPI, or the PDF limit, and at 300 when the PDF keeps originals', () => {
+    const base = { pngDpi: 600, pdfMaxDpi: 'original' } as const;
+    expect(vectorExportDpi({ ...base, format: 'png' })).toBe(600);
+    expect(vectorExportDpi({ ...base, format: 'png', pngDpi: 360 })).toBe(360);
+    expect(vectorExportDpi({ ...base, format: 'pdf' })).toBe(300);
+    expect(vectorExportDpi({ ...base, format: 'pdf', pdfMaxDpi: 600 })).toBe(600);
   });
 
   it('gives nothing for a design that is not on the sheet', () => {

@@ -5,7 +5,18 @@
  */
 import { MAX_IMPORT_AREA, MAX_IMPORT_SIDE } from '@/image/limits';
 import { mmToPx } from '@/model/units';
-import type { Design } from '@/model/types';
+import type { Design, ExportOptions } from '@/model/types';
+
+/**
+ * The DPI vectors are drawn at for an export: the PNG's own DPI, or the PDF's quality limit,
+ * with 300 when the PDF keeps images at their original size (a vector has none).
+ */
+export function vectorExportDpi(
+  options: Pick<ExportOptions, 'format' | 'pngDpi' | 'pdfMaxDpi'>,
+): number {
+  if (options.format === 'png') return options.pngDpi;
+  return options.pdfMaxDpi === 'original' ? 300 : options.pdfMaxDpi;
+}
 
 export interface RenderSize {
   widthPx: number;

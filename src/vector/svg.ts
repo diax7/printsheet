@@ -78,36 +78,45 @@ export async function renderSvg(
   if (widthPx > MAX_IMPORT_SIDE || heightPx > MAX_IMPORT_SIDE) {
     throw new Error(`"${name}" cannot be drawn this large (${widthPx} × ${heightPx} px).`);
   }
-  const url = URL.createObjectURL(
+  const image = new Image();
+  // A data URL, not a blob URL: nothing outside the page (a browser tool, a test recorder) ever
+  // tries to fetch it, and the page's security policy allows data images only.
+  image.src = await dataUrl(
     new Blob([retargetSvg(text, region, widthPx, heightPx)], { type: 'image/svg+xml' }),
   );
   try {
-    const image = new Image();
-    image.src = url;
-    try {
-      await image.decode();
-    } catch {
-      throw new Error(`"${name}" could not be drawn: the SVG is damaged or not valid.`);
-    }
-    const canvas = document.createElement('canvas');
-    canvas.width = widthPx;
-    canvas.height = heightPx;
-    const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) throw new Error('This browser cannot draw images here.');
-    ctx.drawImage(image, 0, 0, widthPx, heightPx);
-    let pixels: ImageData;
-    try {
-      pixels = ctx.getImageData(0, 0, widthPx, heightPx);
-    } catch {
-      throw new Error(`"${name}" can't be drawn here (it contains embedded HTML).`);
-    }
-    clearFaintPixels(pixels.data);
-    if (!pixels.data.some((v, i) => i % 4 === 3 && v > 0)) throw new BlankRenderError(name);
-    ctx.putImageData(pixels, 0, 0);
-    return canvas;
-  } finally {
-    URL.revokeObjectURL(url);
+    await image.decode();
+  } catch {
+    throw new Error(`"${name}" could not be drawn: the SVG is damaged or not valid.`);
   }
+  const canvas = document.createElement('canvas');
+  canvas.width = widthPx;
+  canvas.height = heightPx;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('This browser cannot draw images here.');
+  ctx.drawImage(image, 0, 0, widthPx, heightPx);
+  image.src = '';
+  let pixels: ImageData;
+  try {
+    pixels = ctx.getImageData(0, 0, widthPx, heightPx);
+  } catch {
+    throw new Error(`"${name}" can't be drawn here (it contains embedded HTML).`);
+  }
+  clearFaintPixels(pixels.data);
+  if (!pixels.data.some((v, i) => i % 4 === 3 && v > 0)) throw new BlankRenderError(name);
+  ctx.putImageData(pixels, 0, 0);
+  return canvas;
+}
+
+function dataUrl(blob: Blob): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.addEventListener('load', () => resolve(String(reader.result)));
+    reader.addEventListener('error', () =>
+      reject(reader.error ?? new Error('Could not read the SVG.')),
+    );
+    reader.readAsDataURL(blob);
+  });
 }
 
 /** What an SVG relies on that may not print as designed: live text, or images linked by path. */
