@@ -51,8 +51,8 @@ function attribute(tag: string, name: string): string | undefined {
 }
 
 /**
- * A length in millimetres and in user units (CSS px), or null when it is missing, a percentage
- * or not a positive number.
+ * A length in millimetres and in user units, or null when it is missing, a percentage or not a
+ * positive number. A px or plain number is its own user units; other units are CSS px.
  */
 function length(value: string | undefined, pxPerInch: number): { mm: number; px: number } | null {
   const match = /^\s*([0-9]*\.?[0-9]+(?:e[-+]?[0-9]+)?)\s*(mm|cm|in|pt|pc|px)?\s*$/i.exec(
@@ -69,8 +69,9 @@ function length(value: string | undefined, pxPerInch: number): { mm: number; px:
     pc: amount / 6,
     px: amount / pxPerInch,
   };
-  const inch = inches[(match[2] ?? 'px').toLowerCase()] ?? amount / pxPerInch;
-  return { mm: inch * MM_PER_INCH, px: inch * PX_PER_INCH };
+  const unit = (match[2] ?? 'px').toLowerCase();
+  const inch = inches[unit] ?? amount / pxPerInch;
+  return { mm: inch * MM_PER_INCH, px: unit === 'px' ? amount : inch * PX_PER_INCH };
 }
 
 function viewBoxOf(tag: string): [number, number, number, number] | null {

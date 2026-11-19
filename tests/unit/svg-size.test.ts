@@ -26,6 +26,14 @@ describe('svgSize', () => {
     expect(size).toMatchObject({ widthMm: 25.4, heightMm: 12.7 });
   });
 
+  it('keeps an Illustrator file without a viewBox at full size: its user units are its numbers', () => {
+    const size = svgSize(
+      svg('width="595px" height="842px"', '<!-- Generator: Adobe Illustrator 27.0.0 -->\n'),
+    );
+    expect(size?.widthMm).toBeCloseTo(209.9, 1);
+    expect(size?.viewBox).toEqual([0, 0, 595, 842]);
+  });
+
   it('takes the size from the viewBox when there is no width and height', () => {
     expect(svgSize(svg('viewBox="0 0 96 48"'))).toMatchObject({
       widthMm: 25.4,
