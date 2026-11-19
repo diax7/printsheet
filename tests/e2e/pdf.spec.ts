@@ -4,6 +4,7 @@
  * be drawn.
  */
 import { expect, test, type Page } from '@playwright/test';
+import { decode } from 'fast-png';
 import { PDFDocument, PDFDict, PDFName, PDFRawStream, PDFRef } from 'pdf-lib';
 import {
   addImages,
@@ -68,6 +69,41 @@ test('prints a PDF page at the export DPI, far past the image made when it was a
   // 200 mm at 600 DPI is 4724 px; the image made when it was added is about 4130 px wide.
   expect(width).toBeGreaterThanOrEqual(4724);
   expect(width).toBeLessThanOrEqual(4726);
+});
+
+test('prints exactly the inked part of a page, its empty border still trimmed', async ({
+  page,
+}) => {
+  await addImages(page, ['corner.pdf']);
+  await selectInList(page, 'corner');
+  await typeField(page, '#insp-width', '20');
+  const [d] = await designs(page);
+  if (!d) throw new Error('no design');
+  const dpi = 600;
+  const png = decode(await downloadBytes(await exportFile(page, { format: 'png', dpi })));
+  // Alpha at a point given in millimetres inside the 200 × 100 mm design.
+  const alpha = (xMm: number, yMm: number): number => {
+    const x = Math.round(((d.xMm - d.widthMm / 2 + xMm) / 25.4) * dpi);
+    const y = Math.round(((d.yMm - d.heightMm / 2 + yMm) / 25.4) * dpi);
+    return png.data[(y * png.width + x) * png.channels + 3] ?? -1;
+  };
+  // The L: a full-width top half and the bottom-left quarter, reaching every edge of the design.
+  for (const [x, y] of [
+    [3, 3],
+    [197, 3],
+    [3, 97],
+    [97, 97],
+    [197, 47],
+  ] as const) {
+    expect(alpha(x, y), `ink at ${x}, ${y} mm`).toBe(255);
+  }
+  for (const [x, y] of [
+    [103, 97],
+    [150, 75],
+    [197, 53],
+  ] as const) {
+    expect(alpha(x, y), `empty at ${x}, ${y} mm`).toBe(0);
+  }
 });
 
 test('asks which pages to add from a PDF with several, all ticked to start', async ({ page }) => {
