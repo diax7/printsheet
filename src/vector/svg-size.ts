@@ -25,12 +25,19 @@ const ILLUSTRATOR_PX_PER_INCH = 72;
  * comments and a doctype, including the entity block older Illustrator versions put in it.
  */
 export function afterSvgPrologue(text: string): string {
-  return text
-    .replace(/^﻿/, '')
-    .replace(/<\?xml[\s\S]*?\?>/, '')
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/<!DOCTYPE[^[>]*(\[[\s\S]*?\])?\s*>/i, '')
-    .trimStart();
+  return text.slice(svgPrologueLength(text));
+}
+
+/** How many characters come before the root tag (see `afterSvgPrologue`). */
+export function svgPrologueLength(text: string): number {
+  const item = /﻿|\s+|<\?[\s\S]*?\?>|<!--[\s\S]*?-->|<!DOCTYPE[^[>]*(?:\[[\s\S]*?\])?\s*>/iy;
+  let at = 0;
+  for (;;) {
+    item.lastIndex = at;
+    const match = item.exec(text);
+    if (!match || match[0].length === 0) return at;
+    at += match[0].length;
+  }
 }
 
 /** The root `<svg ...>` tag, or null when the text does not start with one. */
@@ -87,8 +94,14 @@ export function svgSize(text: string): SvgSize | null {
   const height = length(attribute(tag, 'height'), pxPerInch);
   const box = viewBoxOf(tag);
   const mmPerUnit = MM_PER_INCH / pxPerInch;
-  if (width && height) {
-    return { widthMm: width.mm, heightMm: height.mm, viewBox: box ?? [0, 0, width.px, height.px] };
+  if (width && height && !box) {
+    return { widthMm: width.mm, heightMm: height.mm, viewBox: [0, 0, width.px, height.px] };
+  }
+  if (width && height && box) {
+    // A viewBox shaped unlike the width and height is drawn fitted inside them (the SVG
+    // default), so the page is the viewBox at that scale.
+    const scale = Math.min(width.mm / box[2], height.mm / box[3]);
+    return { widthMm: box[2] * scale, heightMm: box[3] * scale, viewBox: box };
   }
   if (!box) return null;
   const ratio = box[3] / box[2];

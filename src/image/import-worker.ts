@@ -12,6 +12,7 @@
  * full-size pixels are already in hand.
  */
 import { clearFaintPixels, hasTransparentPixelsIn, trimBounds } from '@/image/trim';
+import { MAX_IMPORT_AREA, MAX_IMPORT_SIDE } from '@/image/limits';
 import { maskFromRgba, type MaskCells } from '@/model/mask';
 
 export interface ImportRequest {
@@ -40,13 +41,6 @@ export type ImportResponse =
   | { id: number; ok: false; message: string };
 
 type Imported = Omit<Extract<ImportResponse, { ok: true; blob: Blob }>, 'id' | 'ok'>;
-
-/**
- * Largest image accepted. Chromium returns blank pixels past 16384 px on a side; 100 megapixels
- * keeps the decoded copies (about 400 MB each) within what a browser tab can hold.
- */
-export const MAX_IMPORT_SIDE = 16384;
-export const MAX_IMPORT_AREA = 100_000_000;
 
 async function sha256(blob: Blob): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer());
