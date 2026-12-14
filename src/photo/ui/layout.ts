@@ -112,6 +112,7 @@ function viewBar(): Pick<EditorLayout, 'zoomOut' | 'zoomValue' | 'zoomIn' | 'bac
     ['checker', 'Transparent background'],
     ['white', 'White shirt'],
     ['black', 'Black shirt'],
+    ['ink', 'White ink view'],
   ];
   for (const [bg, label] of names) {
     backgrounds.set(

@@ -3,6 +3,7 @@
  * Runs in the export worker. Each image is decoded only when the first strip that needs it is
  * reached, at the size it is printed, and released after the last strip that needs it.
  */
+import { screenBox, screenDesign, screenKey } from '@/export/halftone-pass';
 import { encodePng } from '@/export/png-stream';
 import { contentLengthMm, footprint, sheetLengthMm } from '@/model/geometry';
 import { mmToPx } from '@/model/units';
@@ -41,6 +42,148 @@ interface Placement {
   bottom: number;
 }
 
+/**
+ * Decoded images for the strips: each decoded once, at the largest size it prints, when the
+ * first strip needs it, and closed after the last strip that needs it.
+ */
+class StripImages {
+  private readonly bitmaps = new Map<string, Promise<ImageBitmap>>();
+  private readonly lastRow = new Map<string, number>();
+  private readonly neededPx = new Map<string, { w: number; h: number }>();
+  /** Screened bitmaps of halftoned designs, shared by copies (see `screenKey`). */
+  private readonly screened = new Map<string, Promise<ImageBitmap>>();
+  private readonly lastScreenRow = new Map<string, number>();
+
+  constructor(
+    private readonly assets: ReadonlyMap<string, ImageAsset>,
+    private readonly placements: readonly Placement[],
+    readonly dpi: number,
+  ) {
+    const pxPerMm = dpi / 25.4;
+    for (const p of placements) {
+      if (p.design.halftone) {
+        const key = screenKey(p.design);
+        this.lastScreenRow.set(key, Math.max(this.lastScreenRow.get(key) ?? 0, p.bottom));
+        continue;
+      }
+      const id = p.design.assetId;
+      this.lastRow.set(id, Math.max(this.lastRow.get(id) ?? 0, p.bottom));
+      const n = this.neededPx.get(id) ?? { w: 0, h: 0 };
+      this.neededPx.set(id, {
+        w: Math.max(n.w, p.design.widthMm * pxPerMm),
+        h: Math.max(n.h, p.design.heightMm * pxPerMm),
+      });
+    }
+  }
+
+  private asset(assetId: string): ImageAsset {
+    const asset = this.assets.get(assetId);
+    if (!asset) throw new Error('An image used on the sheet is missing.');
+    return asset;
+  }
+
+  bitmap(assetId: string): Promise<ImageBitmap> {
+    const existing = this.bitmaps.get(assetId);
+    if (existing) return existing;
+    const asset = this.asset(assetId);
+    const need = this.neededPx.get(assetId) ?? { w: asset.widthPx, h: asset.heightPx };
+    // Decode at the printed size when that is smaller than the original; never enlarge.
+    const scale = Math.min(1, Math.max(need.w / asset.widthPx, need.h / asset.heightPx));
+    const created =
+      scale < 1
+        ? createImageBitmap(asset.blob, {
+            resizeWidth: Math.max(1, Math.ceil(asset.widthPx * scale)),
+            resizeHeight: Math.max(1, Math.ceil(asset.heightPx * scale)),
+            resizeQuality: 'high',
+          })
+        : createImageBitmap(asset.blob);
+    this.bitmaps.set(assetId, created);
+    return created;
+  }
+
+  screen(d: Design): Promise<ImageBitmap> {
+    const key = screenKey(d);
+    const existing = this.screened.get(key);
+    if (existing) return existing;
+    const created = screenDesign(d, this.asset(d.assetId), this.dpi).then((s) =>
+      createImageBitmap(new ImageData(s.rgba, s.box.width, s.box.height)),
+    );
+    this.screened.set(key, created);
+    return created;
+  }
+
+  /** Closes every image no strip from row `y` on needs. */
+  async release(y: number): Promise<void> {
+    for (const [assetId, last] of this.lastRow) {
+      if (last < y && this.bitmaps.has(assetId)) {
+        (await this.bitmaps.get(assetId))?.close();
+        this.bitmaps.delete(assetId);
+        this.lastRow.delete(assetId);
+      }
+    }
+    for (const [key, pending] of this.screened) {
+      if ((this.lastScreenRow.get(key) ?? 0) < y) {
+        (await pending).close();
+        this.screened.delete(key);
+      }
+    }
+  }
+
+  placementDesign(index: number): Design {
+    return (this.placements[index] as Placement).design;
+  }
+
+  async closeAll(): Promise<void> {
+    for (const pending of this.bitmaps.values()) (await pending.catch(() => null))?.close();
+    for (const pending of this.screened.values()) (await pending.catch(() => null))?.close();
+  }
+}
+
+function strip2d(widthPx: number, rows: number): OffscreenCanvasRenderingContext2D {
+  const canvas = new OffscreenCanvas(widthPx, rows);
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) throw new Error('This browser cannot draw the PNG here.');
+  // Sentinel: an oversized canvas returns blank pixels instead of an error. Prove this one works.
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(widthPx - 1, rows - 1, 1, 1);
+  if (ctx.getImageData(widthPx - 1, rows - 1, 1, 1).data[3] !== 255) {
+    throw new Error(
+      'This sheet is too large for the browser to draw as one PNG. Choose a lower DPI or export a PDF.',
+    );
+  }
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  return ctx;
+}
+
+/** Draws one design into the strip that starts at row `y0`. */
+async function drawPlacement(
+  ctx: OffscreenCanvasRenderingContext2D,
+  images: StripImages,
+  index: number,
+  strip: { y0: number; widthPx: number; pxPerMm: number; mirror: boolean },
+): Promise<void> {
+  const d = images.placementDesign(index);
+  if (strip.mirror) ctx.setTransform(-1, 0, 0, 1, strip.widthPx, 0);
+  else ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (d.halftone) {
+    // Pixel for pixel: whole-pixel offsets, no scaling and no smoothing keep the dots exact.
+    const box = screenBox(d, images.dpi);
+    const image = await images.screen(d);
+    ctx.imageSmoothingEnabled = false;
+    ctx.drawImage(image, box.left, box.top - strip.y0);
+    ctx.imageSmoothingEnabled = true;
+    return;
+  }
+  const image = await images.bitmap(d.assetId);
+  ctx.translate(0, -strip.y0);
+  ctx.scale(strip.pxPerMm, strip.pxPerMm);
+  ctx.translate(d.xMm, d.yMm);
+  ctx.rotate((d.angleDeg * Math.PI) / 180);
+  ctx.scale(d.flipX ? -1 : 1, d.flipY ? -1 : 1);
+  ctx.drawImage(image, -d.widthMm / 2, -d.heightMm / 2, d.widthMm, d.heightMm);
+}
+
 export async function renderPng(
   sheet: Sheet,
   assets: ReadonlyMap<string, ImageAsset>,
@@ -52,58 +195,17 @@ export async function renderPng(
   const { widthPx, heightPx } = pngSize(sheet, opts.dpi);
   const pxPerMm = opts.dpi / 25.4;
   const rowsPerStrip = Math.max(1, Math.min(heightPx, Math.floor(STRIP_AREA / widthPx)));
-
-  const canvas = new OffscreenCanvas(widthPx, rowsPerStrip);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  if (!ctx) throw new Error('This browser cannot draw the PNG here.');
-  // Sentinel: an oversized canvas returns blank pixels instead of an error. Prove this one works.
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(widthPx - 1, rowsPerStrip - 1, 1, 1);
-  if (ctx.getImageData(widthPx - 1, rowsPerStrip - 1, 1, 1).data[3] !== 255) {
-    throw new Error(
-      'This sheet is too large for the browser to draw as one PNG. Choose a lower DPI or export a PDF.',
-    );
-  }
+  const ctx = strip2d(widthPx, rowsPerStrip);
 
   const placements: Placement[] = sheet.designs.map((design) => {
+    if (design.halftone) {
+      const box = screenBox(design, opts.dpi);
+      return { design, top: box.top, bottom: box.top + box.height };
+    }
     const box = footprint(design);
     return { design, top: Math.floor(box.minY * pxPerMm), bottom: Math.ceil(box.maxY * pxPerMm) };
   });
-  const lastRow = new Map<string, number>();
-  const neededPx = new Map<string, { w: number; h: number }>();
-  for (const p of placements) {
-    const id = p.design.assetId;
-    lastRow.set(id, Math.max(lastRow.get(id) ?? 0, p.bottom));
-    const n = neededPx.get(id) ?? { w: 0, h: 0 };
-    neededPx.set(id, {
-      w: Math.max(n.w, p.design.widthMm * pxPerMm),
-      h: Math.max(n.h, p.design.heightMm * pxPerMm),
-    });
-  }
-
-  const bitmaps = new Map<string, Promise<ImageBitmap>>();
-  const bitmap = (assetId: string): Promise<ImageBitmap> => {
-    const existing = bitmaps.get(assetId);
-    if (existing) return existing;
-    const asset = assets.get(assetId);
-    if (!asset) throw new Error('An image used on the sheet is missing.');
-    const need = neededPx.get(assetId) ?? { w: asset.widthPx, h: asset.heightPx };
-    // Decode at the printed size when that is smaller than the original; never enlarge.
-    const scale = Math.min(1, Math.max(need.w / asset.widthPx, need.h / asset.heightPx));
-    const created =
-      scale < 1
-        ? createImageBitmap(asset.blob, {
-            resizeWidth: Math.max(1, Math.ceil(asset.widthPx * scale)),
-            resizeHeight: Math.max(1, Math.ceil(asset.heightPx * scale)),
-            resizeQuality: 'high',
-          })
-        : createImageBitmap(asset.blob);
-    bitmaps.set(assetId, created);
-    return created;
-  };
-
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
+  const images = new StripImages(assets, placements, opts.dpi);
 
   return encodePng({
     width: widthPx,
@@ -114,30 +216,13 @@ export async function renderPng(
     renderStrip: async (y0, rows) => {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, widthPx, rowsPerStrip);
-      for (const p of placements) {
+      const strip = { y0, widthPx, pxPerMm, mirror: opts.mirror };
+      for (const [index, p] of placements.entries()) {
         if (p.bottom < y0 || p.top >= y0 + rows) continue;
-        const image = await bitmap(p.design.assetId);
-        const d = p.design;
-        if (opts.mirror) ctx.setTransform(-1, 0, 0, 1, widthPx, 0);
-        else ctx.setTransform(1, 0, 0, 1, 0, 0);
-        ctx.translate(0, -y0);
-        ctx.scale(pxPerMm, pxPerMm);
-        ctx.translate(d.xMm, d.yMm);
-        ctx.rotate((d.angleDeg * Math.PI) / 180);
-        ctx.scale(d.flipX ? -1 : 1, d.flipY ? -1 : 1);
-        ctx.drawImage(image, -d.widthMm / 2, -d.heightMm / 2, d.widthMm, d.heightMm);
+        await drawPlacement(ctx, images, index, strip);
       }
-      // Release images no later strip needs.
-      for (const [assetId, last] of lastRow) {
-        if (last < y0 + rows && bitmaps.has(assetId)) {
-          (await bitmaps.get(assetId))?.close();
-          bitmaps.delete(assetId);
-          lastRow.delete(assetId);
-        }
-      }
+      await images.release(y0 + rows);
       return ctx.getImageData(0, 0, widthPx, rows).data;
     },
-  }).finally(async () => {
-    for (const pending of bitmaps.values()) (await pending.catch(() => null))?.close();
-  });
+  }).finally(() => images.closeAll());
 }

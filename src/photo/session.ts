@@ -5,7 +5,8 @@
  * touches; the image it edits stays stored because the sheet still uses it.
  */
 import { createStore, del, get, set, type UseStore } from 'idb-keyval';
-import { parseImageEdit } from '@/model/validate';
+import { parseHalftone, parseImageEdit } from '@/model/validate';
+import type { HalftoneSettings } from '@/photo/halftone';
 import type { ImageAsset } from '@/model/types';
 import type { EditStep } from '@/photo/types';
 
@@ -17,6 +18,8 @@ export interface PhotoSession {
   /** The image the design used when the editor opened. */
   assetId: string;
   steps: EditStep[];
+  /** The design's halftone as the edit left it. */
+  halftone: HalftoneSettings | null;
   /** The tool that was open, if any. */
   tool: string | null;
 }
@@ -65,6 +68,7 @@ export async function loadSession(
       designId: s.designId as string,
       assetId: asset.id,
       steps: edit.steps,
+      halftone: s.halftone ? parseHalftone(s.halftone, KEY) : null,
       tool: typeof s.tool === 'string' ? s.tool : null,
     };
   } catch {

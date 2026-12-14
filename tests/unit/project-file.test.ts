@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { lookSettings } from '@/photo/halftone';
 import { parseProject, serializeProject, PROJECT_MAGIC } from '@/store/project-file';
 import { DEFAULT_SETTINGS, type Design, type ImageAsset, type Sheet } from '@/model/types';
 import type { EditStep } from '@/photo/types';
@@ -353,6 +354,14 @@ describe('project file with photo edits', () => {
     });
     expect(await bytesOf(opened.assets.get('root')?.blob as Blob)).toEqual([4, 4, 4, 4]);
     expect(opened.editsDropped).toBe(0);
+  });
+
+  it('a halftoned design writes version 5 and reads its settings back', async () => {
+    const halftone = lookSettings('soft-feel', '#ffffff', 0.4);
+    const dotted = { ...sheet, designs: sheet.designs.map((d) => ({ ...d, halftone })) };
+    const file = await serializeProject(dotted, assets);
+    expect(await versionOf(file)).toBe(5);
+    expect((await parseProject(file)).sheet).toEqual(dotted);
   });
 
   it('a sheet without edits still writes version 1, 2 or 3 as before', async () => {

@@ -5,6 +5,7 @@
 import { footprint, unionFootprint } from '@/model/geometry';
 import { nextBandTop, offSheetReason } from '@/model/pages';
 import { MAX_DESIGNS, type Design, type Sheet } from '@/model/types';
+import type { HalftoneSettings } from '@/photo/halftone';
 
 export type ReorderTarget = 'forward' | 'back' | 'front' | 'bottom';
 
@@ -33,6 +34,24 @@ export function updateDesigns(
     designs: sheet.designs.map((d) => {
       const patch = patches.get(d.id);
       return patch ? { ...d, ...patch } : d;
+    }),
+  };
+}
+
+/** Prints the designs as dots with `settings`, or as they are again with null (one undo step). */
+export function setHalftone(
+  sheet: Sheet,
+  ids: readonly string[],
+  settings: HalftoneSettings | null,
+): Sheet {
+  const chosen = new Set(ids);
+  return {
+    ...sheet,
+    designs: sheet.designs.map((d) => {
+      if (!chosen.has(d.id)) return d;
+      if (settings) return { ...d, halftone: settings };
+      const { halftone: _, ...plain } = d;
+      return plain;
     }),
   };
 }

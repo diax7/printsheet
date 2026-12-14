@@ -1,6 +1,7 @@
 /**
  * The sheet model. Every length is in millimetres; the screen is only a view of this.
  */
+import type { HalftoneSettings } from '@/photo/halftone';
 import type { EditStep, PixelRect } from '@/photo/types';
 
 /** The kinds of file a design can come from, for its badge. */
@@ -82,6 +83,8 @@ export interface Design {
   flipX: boolean;
   flipY: boolean;
   locked: boolean;
+  /** Prints the design as dots: settings only, applied at every render and export. */
+  halftone?: HalftoneSettings;
 }
 
 export type LengthMode = 'auto' | 'fixed';

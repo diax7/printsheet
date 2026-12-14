@@ -3,6 +3,7 @@
  * way (principle 1: one tool at a time, same frame every time).
  */
 import type { Size } from '@/photo/frame';
+import type { HalftoneSettings } from '@/photo/halftone';
 import type { StageView } from '@/photo/ui/stage';
 import type { EditStep, StepResult } from '@/photo/types';
 
@@ -19,6 +20,12 @@ export interface ToolContext {
   current(): StepResult | null;
   /** Adds steps to the recipe at once (each undoable), then reopens the tool on top of them. */
   commit(steps: EditStep[], label: string): void;
+  /** The design's halftone as the edit stands, or null for none. */
+  readonly halftone: HalftoneSettings | null;
+  /** `before` on the small copy without dots, for a tool's own thumbnails. */
+  plain(): Promise<StepResult>;
+  /** Shows the photo on a shirt of this colour. */
+  showShirt(hex: string): void;
 }
 
 export interface ToolPanel {
@@ -31,10 +38,15 @@ export interface ToolPanel {
   reset(): void;
   /** Called when the tool closes, applied or not. */
   dispose?(): void;
+  /**
+   * Only the Halftone tool has this: the settings it shows and applies (null for none). They
+   * are the design's, not a step, so they never enter the recipe.
+   */
+  halftone?(): HalftoneSettings | null;
 }
 
 export interface Tool {
-  id: EditStep['tool'];
+  id: string;
   label: string;
   icon: string;
   /** Single-letter key that opens it on a computer. */

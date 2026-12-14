@@ -7,6 +7,7 @@ import { encodePng } from '@/export/png-stream';
 import { sha256 } from '@/image/hash';
 import { clearFaintPixels, hasTransparentPixelsIn, trimBounds } from '@/image/trim';
 import { maskFromRgba, type MaskCells } from '@/model/mask';
+import { screenInPlace, type HalftoneSettings } from '@/photo/halftone';
 import { downscale } from '@/photo/ops/geometry';
 import { replay } from '@/photo/recipe';
 import type { EditStep, PixelRect, Rgba, StepResult } from '@/photo/types';
@@ -16,6 +17,12 @@ export const PREVIEW_SIDE = 1600;
 export const DRAFT_SIDE = 1200;
 
 export type PreviewQuality = 'rest' | 'draft';
+
+/** Dots on the preview: the settings, and the printed millimetres per root-original pixel. */
+export interface PreviewDots {
+  settings: HalftoneSettings;
+  mmPerRootPx: number;
+}
 
 const STRIP_ROWS = 256;
 
@@ -59,10 +66,13 @@ export class PhotoEngine {
     return found;
   }
 
-  /** The recipe on a small copy, for the live preview. */
-  preview(steps: readonly EditStep[], quality: PreviewQuality): StepResult {
+  /** The recipe on a small copy, for the live preview; with `dots`, screened at the true pitch. */
+  preview(steps: readonly EditStep[], quality: PreviewQuality, dots?: PreviewDots): StepResult {
     const { image, scale } = this.previewRoot(quality);
-    return replay(image, steps, { scale });
+    // Replay always works on its own copy, so screening it in place leaves the root alone.
+    const result = replay(image, steps, { scale });
+    if (dots) screenInPlace(result.image, dots.settings, result.scale / dots.mmPerRootPx);
+    return result;
   }
 
   /**

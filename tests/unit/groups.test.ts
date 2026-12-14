@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { autoArrange } from '@/model/arrange';
 import { corners, polygonDistance } from '@/model/geometry';
 import { groupDesigns, groupKey, MAX_QUANTITY, setQuantity, wholeGroup } from '@/model/groups';
+import { lookSettings } from '@/photo/halftone';
 import { smartArrange } from '@/model/smart-arrange';
 import { DEFAULT_SETTINGS, MAX_DESIGNS, type Design, type Sheet } from '@/model/types';
 
@@ -65,6 +66,15 @@ describe('groupDesigns', () => {
     expect(groupKey(design('e', { flipX: true }))).not.toBe(groupKey(base));
     expect(groupKey(design('f', { flipY: true }))).not.toBe(groupKey(base));
     expect(groupKey(design('g', { assetId: 'other' }))).not.toBe(groupKey(base));
+  });
+
+  it('a halftoned copy is its own group, and so is each look', () => {
+    const base = design('a');
+    const clean = design('b', { halftone: lookSettings('clean-fades', '#000000', 0.45) });
+    const vintage = design('c', { halftone: lookSettings('vintage', '#000000', 0.45) });
+    expect(groupKey(clean)).not.toBe(groupKey(base));
+    expect(groupKey(vintage)).not.toBe(groupKey(clean));
+    expect(groupKey({ ...clean, id: 'd' })).toBe(groupKey(clean));
   });
 
   it('groups come topmost first, by each group topmost copy', () => {

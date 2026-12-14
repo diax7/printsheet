@@ -271,6 +271,16 @@ async function main(): Promise<void> {
       return [240, 240, 240, (x * 7 + y * 13) % 97 === 0 ? 9 : 3];
     }),
   );
+  // A solid orange disc with a soft glow fading to nothing: soft edges that print as haze, for
+  // the halftone tests.
+  writeFileSync(
+    join(OUT, 'glow.png'),
+    png(600, 600, (x, y) => {
+      const r = Math.hypot(x - 300, y - 300);
+      if (r <= 100) return [255, 120, 0, 255];
+      return [255, 120, 0, Math.max(0, Math.round(200 * (1 - (r - 100) / 180)))];
+    }),
+  );
   // An L, 900 px square with arms 180 px thick: three quarters of its rectangle is empty, so two
   // of them nest when the cutting gap is measured between real shapes.
   writeFileSync(

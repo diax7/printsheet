@@ -9,7 +9,8 @@ import { el } from '@/editor/dom';
 import type { Point, Size } from '@/photo/frame';
 import type { StepResult } from '@/photo/types';
 
-export type StageBackground = 'checker' | 'white' | 'black';
+/** `shirt` is a colour a tool chose; `ink` shows where white ink prints, on dark gray. */
+export type StageBackground = 'checker' | 'white' | 'black' | 'shirt' | 'ink';
 
 export interface StageView {
   readonly element: HTMLElement;
@@ -32,7 +33,8 @@ export interface StageView {
   toImage(x: number, y: number): Point;
   /** Called after every change of the view (zoom, pan, image, resize); returns a stop call. */
   onView(listener: () => void): () => void;
-  setBackground(background: StageBackground): void;
+  /** `colour` is the shirt's, for the `shirt` background. */
+  setBackground(background: StageBackground, colour?: string): void;
   setBusy(text: string | null): void;
   destroy(): void;
 }
@@ -42,14 +44,34 @@ const MAX_ZOOM = 8;
 const HOLD_MS = 450;
 const MOVE_SLOP = 6;
 const DOUBLE_TAP_MS = 300;
-/** The shirt colours the photo can be seen on. */
+/** The shirt colours the photo can be seen on, and the film the White ink view shows. */
 const SHIRT = { white: '#ffffff', black: '#141414' } as const;
+const INK_FILM = '#3c3f44';
 
 interface Shown {
   canvas: HTMLCanvasElement;
   full: Size;
   /** Preview pixels per full-size pixel. */
   scale: number;
+  /** The same pixels in white at their own alpha, made the first time White ink is shown. */
+  ink?: HTMLCanvasElement;
+}
+
+/** Where white ink prints: every inked pixel in white, at its own alpha. */
+function inkOf(shown: Shown): HTMLCanvasElement {
+  if (shown.ink) return shown.ink;
+  const ink = document.createElement('canvas');
+  ink.width = shown.canvas.width;
+  ink.height = shown.canvas.height;
+  const ctx = ink.getContext('2d');
+  if (ctx) {
+    ctx.drawImage(shown.canvas, 0, 0);
+    ctx.globalCompositeOperation = 'source-in';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, ink.width, ink.height);
+  }
+  shown.ink = ink;
+  return ink;
 }
 
 /** The result's pixels in a canvas, plus its size at full resolution. */
@@ -116,10 +138,18 @@ interface Paint {
   shown: Shown | null;
   view: View;
   background: StageBackground;
+  shirt: string;
+}
+
+function fillOf({ background, pattern, shirt }: Paint): string | CanvasPattern | null {
+  if (background === 'checker') return pattern;
+  if (background === 'ink') return INK_FILM;
+  return background === 'shirt' ? shirt : SHIRT[background];
 }
 
 /** Draws `shown` at `view` (the canvas matches the stage at the screen's pixel ratio). */
-function paint({ canvas, ctx, pattern, box, shown, view, background }: Paint): void {
+function paint(p: Paint): void {
+  const { canvas, ctx, box, shown, view } = p;
   const dpr = window.devicePixelRatio || 1;
   if (canvas.width !== Math.round(box.w * dpr) || canvas.height !== Math.round(box.h * dpr)) {
     canvas.width = Math.round(box.w * dpr);
@@ -130,7 +160,7 @@ function paint({ canvas, ctx, pattern, box, shown, view, background }: Paint): v
   if (!shown) return;
   const iw = shown.full.w * view.scale;
   const ih = shown.full.h * view.scale;
-  const fill = background === 'checker' ? pattern : SHIRT[background];
+  const fill = fillOf(p);
   if (fill) {
     ctx.fillStyle = fill;
     ctx.fillRect(view.ox, view.oy, iw, ih);
@@ -138,7 +168,7 @@ function paint({ canvas, ctx, pattern, box, shown, view, background }: Paint): v
   // Crisp pixels once a preview pixel covers a screen pixel or more.
   ctx.imageSmoothingEnabled = iw / shown.canvas.width < 1;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(shown.canvas, view.ox, view.oy, iw, ih);
+  ctx.drawImage(p.background === 'ink' ? inkOf(shown) : shown.canvas, view.ox, view.oy, iw, ih);
 }
 
 /** The stage: draws the shown result at the current view and keeps the view in bounds. */
@@ -154,6 +184,7 @@ class Stage implements StageView {
   private before: Shown | null = null;
   private showingBefore = false;
   private background: StageBackground = 'checker';
+  private shirt: string = SHIRT.black;
   private view: View = { scale: 1, ox: 0, oy: 0, fit: true };
   private frame = 0;
   private readonly resize: ResizeObserver;
@@ -206,6 +237,7 @@ class Stage implements StageView {
       shown,
       view,
       background: this.background,
+      shirt: this.shirt,
     });
   }
 
@@ -302,8 +334,9 @@ class Stage implements StageView {
     };
   }
 
-  setBackground(next: StageBackground): void {
+  setBackground(next: StageBackground, colour?: string): void {
     this.background = next;
+    if (colour) this.shirt = colour;
     this.element.dataset['bg'] = next;
     this.redraw();
   }

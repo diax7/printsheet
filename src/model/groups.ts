@@ -8,6 +8,7 @@
 import { placeCopies } from '@/model/arrange';
 import { removeDesigns, roomForDesigns } from '@/model/ops';
 import type { Design, Sheet } from '@/model/types';
+import { halftoneKey } from '@/photo/halftone';
 
 /** The most copies one change can add; more is almost certainly a typing slip. */
 export const MAX_QUANTITY = 500;
@@ -28,7 +29,9 @@ export interface DesignGroup {
 export function groupKey(d: Design): string {
   const w = Math.round(d.widthMm * 100);
   const h = Math.round(d.heightMm * 100);
-  return `${d.assetId}|${w}|${h}|${d.flipX ? 1 : 0}${d.flipY ? 1 : 0}`;
+  // A halftoned copy prints differently from a plain one, so it is its own row.
+  const dots = d.halftone ? `|${halftoneKey(d.halftone)}` : '';
+  return `${d.assetId}|${w}|${h}|${d.flipX ? 1 : 0}${d.flipY ? 1 : 0}${dots}`;
 }
 
 /** The sheet's groups, the one with the topmost copy first (like layers in a design tool). */

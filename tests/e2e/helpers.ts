@@ -113,6 +113,8 @@ export interface ExportChoices {
   compression?: 'compact' | 'lossless';
   split?: 'zip' | 'pdf-pages' | 'files';
   mirror?: boolean;
+  /** Adds the test strip. */
+  strip?: boolean;
 }
 
 /** Open the export dialog and set the options by clicking, as a person would. */
@@ -132,6 +134,7 @@ export async function chooseExport(page: Page, options: ExportChoices): Promise<
     await dialog.locator(`[data-group="split"][data-value="${options.split}"]`).click();
   const mirror = options.mirror ? 'mirrored' : 'regular';
   await dialog.locator(`[data-group="mirror"][data-value="${mirror}"]`).click();
+  if (options.strip) await dialog.locator('#export-strip').check();
 }
 
 /** Open the export dialog, set options by clicking, export, and return the download. */

@@ -4,7 +4,9 @@ import { describe, expect, it } from 'vitest';
 import { decode, encode } from 'fast-png';
 import { decode as decodeJpeg } from 'jpeg-js';
 import { PDFDocument, PDFName, PDFRawStream, PDFDict, PDFRef, type PDFObject } from 'pdf-lib';
-import { buildPdf, type PixelSource } from '@/export/pdf';
+import { buildPdf, type PixelSource, type ScreenSource } from '@/export/pdf';
+import { screenBox } from '@/export/halftone-pass';
+import { lookSettings } from '@/photo/halftone';
 import { createCmykConverter } from '@/export/cmyk';
 import { corners } from '@/model/geometry';
 import { mmToPt } from '@/model/units';
@@ -512,5 +514,109 @@ describe('buildPdf', () => {
     const doc = await build(sheet([design('d1')]), [asset('a1')], { fileName: 'job-42' });
     expect(doc.getTitle()).toBe('job-42');
     expect(doc.getProducer()).toBe('PrintSheet');
+  });
+});
+
+describe('buildPdf with halftoned designs', () => {
+  const dots = lookSettings('clean-fades', '#000000', 0.45);
+  /** A stand-in for the worker's screening: a checkerboard of solid and clear pixels. */
+  const calls: Array<{ id: string; dpi: number }> = [];
+  const fakeScreen: ScreenSource = async (d, _asset, dpi) => {
+    calls.push({ id: d.id, dpi });
+    const box = screenBox(d, dpi);
+    const rgba = new Uint8ClampedArray(box.width * box.height * 4);
+    for (let i = 0; i < box.width * box.height; i++) {
+      if (i % 2 === 0) rgba.set([10, 200, 30, 255], i * 4);
+    }
+    return { box, rgba };
+  };
+  const buildDotted = async (s: Sheet, opts: Partial<typeof OPTS> = {}) => {
+    calls.length = 0;
+    const map = new Map([['a1', asset('a1')]]);
+    const bytes = await buildPdf(
+      [s],
+      map,
+      { ...OPTS, ...opts },
+      {
+        pixels: nodePixels,
+        screened: fakeScreen,
+      },
+    );
+    return PDFDocument.load(bytes, { updateMetadata: false });
+  };
+
+  it('embeds each halftoned design as its own unturned bitmap at its whole-pixel place', async () => {
+    const d = design('d1', { halftone: dots, angleDeg: 17, flipX: true });
+    const doc = await buildDotted(sheet([d]), { pdfMaxDpi: 300 });
+    expect(calls).toEqual([{ id: 'd1', dpi: 300 }]);
+    const [image] = [...images(doc).values()];
+    const box = screenBox(d, 300);
+    expect(Number(image?.dict.get(PDFName.of('Width'))?.toString())).toBe(box.width);
+    expect(Number(image?.dict.get(PDFName.of('Height'))?.toString())).toBe(box.height);
+    expect(image?.dict.get(PDFName.of('SMask'))).toBeInstanceOf(PDFRef);
+    const pt = 72 / 300;
+    const pageHeight = doc.getPages()[0]?.getHeight() ?? 0;
+    const [m] = matrices(doc);
+    expect(m?.[0]).toBeCloseTo(box.width * pt, 3);
+    expect(m?.[1]).toBeCloseTo(0, 6);
+    expect(m?.[2]).toBeCloseTo(0, 6);
+    expect(m?.[3]).toBeCloseTo(box.height * pt, 3);
+    expect(m?.[4]).toBeCloseTo(box.left * pt, 3);
+    expect(m?.[5]).toBeCloseTo(pageHeight - (box.top + box.height) * pt, 3);
+  });
+
+  it('keeps the soft mask binary, as screened', async () => {
+    const doc = await buildDotted(sheet([design('d1', { halftone: dots })]));
+    const [image] = [...images(doc).values()];
+    const mask = lookup(doc, image?.dict.get(PDFName.of('SMask'))) as PDFRawStream;
+    expect(new Set(samples(mask))).toEqual(new Set([0, 255]));
+  });
+
+  it('screens at 600 DPI when the PDF keeps original images', async () => {
+    await buildDotted(sheet([design('d1', { halftone: dots })]), { pdfMaxDpi: 'original' });
+    expect(calls[0]?.dpi).toBe(600);
+  });
+
+  it('copies of one image, one dotted and one plain, embed the image once and the dots once', async () => {
+    const s = sheet([design('d1', { halftone: dots }), design('d2', { xMm: 300 })]);
+    const doc = await buildDotted(s);
+    expect(images(doc).size).toBe(2);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('copies of one size, turn and look are screened and embedded once, each at its own place', async () => {
+    const s = sheet([
+      design('d1', { halftone: dots, angleDeg: 17 }),
+      design('d2', { halftone: dots, angleDeg: 17, xMm: 300, yMm: 200 }),
+      design('d3', { halftone: dots, angleDeg: 30, xMm: 450 }),
+    ]);
+    const doc = await buildDotted(s, { pdfMaxDpi: 300 });
+    expect(calls.map((c) => c.id)).toEqual(['d1', 'd3']);
+    expect(images(doc).size).toBe(2);
+    const ms = matrices(doc);
+    const pt = 72 / 300;
+    expect(ms[0]?.[0]).toBeCloseTo(ms[1]?.[0] ?? NaN, 6);
+    expect((ms[1]?.[4] ?? 0) - (ms[0]?.[4] ?? 0)).toBeCloseTo(
+      (screenBox(s.designs[1] as Design, 300).left - screenBox(s.designs[0] as Design, 300).left) *
+        pt,
+      3,
+    );
+  });
+
+  it('draws in stacking order, dotted or not', async () => {
+    const s = sheet([design('d1'), design('d2', { halftone: dots }), design('d3', { xMm: 61 })]);
+    const doc = await buildDotted(s);
+    const ms = matrices(doc);
+    expect(ms).toHaveLength(3);
+    // The middle one is the screened bitmap: unturned with no shear and its own size.
+    expect(ms[1]?.[1]).toBe(0);
+    expect(ms[0]?.[0]).toBeCloseTo(mmToPt(100), 3);
+  });
+
+  it('refuses a halftoned design when no screening step is given', async () => {
+    const map = new Map([['a1', asset('a1')]]);
+    await expect(
+      buildPdf([sheet([design('d1', { halftone: dots })])], map, OPTS, { pixels: nodePixels }),
+    ).rejects.toThrow(/screening/);
   });
 });

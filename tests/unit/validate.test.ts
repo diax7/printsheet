@@ -8,6 +8,7 @@ import { initialSize } from '@/model/geometry';
 import { placeCopies } from '@/model/arrange';
 import { MAX_QUANTITY } from '@/model/groups';
 import { resizeKeepingCorner, roomForDesigns } from '@/model/ops';
+import { lookSettings } from '@/photo/halftone';
 import {
   InvalidSheetError,
   validateSettings,
@@ -187,5 +188,41 @@ describe('validateSettings', () => {
     ['spacing', 'pixels'],
   ])('refuses %s = %s', (key, value) => {
     expect(() => validateSettings({ ...old, [key]: value })).toThrow(InvalidSheetError);
+  });
+});
+
+function sheetWith(halftone: unknown): unknown {
+  return { designs: [{ ...design('d1'), halftone }], settings: DEFAULT_SETTINGS };
+}
+
+describe('halftone settings on a design', () => {
+  it('keeps the settings of every look', () => {
+    for (const look of ['clean-fades', 'soft-feel', 'vintage', 'fine-detail'] as const) {
+      const halftone = lookSettings(look, '#141414', 0.45);
+      expect(validateSheet(sheetWith(halftone), ids).designs[0]?.halftone).toEqual(halftone);
+    }
+  });
+
+  it('a design without a halftone has no halftone key', () => {
+    expect(
+      validateSheet({ designs: [design('d1')], settings: DEFAULT_SETTINGS }, ids).designs[0],
+    ).not.toHaveProperty('halftone');
+  });
+
+  it('refuses settings out of range or of the wrong kind', () => {
+    const good = lookSettings('vintage', '#000000', 0.45);
+    const bad: unknown[] = [
+      'dots',
+      { ...good, look: 'neon' },
+      { ...good, shirt: 'black' },
+      { ...good, shirt: '#FFF' },
+      { ...good, lpi: 80 },
+      { ...good, minDotMm: 0 },
+      { ...good, level: 2 },
+      { ...good, shape: 'star' },
+    ];
+    for (const halftone of bad) {
+      expect(() => validateSheet(sheetWith(halftone), ids)).toThrow(InvalidSheetError);
+    }
   });
 });
