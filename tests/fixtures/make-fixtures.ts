@@ -292,6 +292,14 @@ async function main(): Promise<void> {
   const photo = { width: 200, height: 120, data: new Uint8Array(200 * 120 * 4) };
   for (let i = 0; i < photo.data.length; i += 4) photo.data.set([200, (i / 4) % 200, 60, 255], i);
   writeFileSync(join(OUT, 'photo.jpg'), jpeg.encode(photo, 90).data);
+  // A red ring on a white background: the white inside the ring is enclosed.
+  writeFileSync(
+    join(OUT, 'white-logo.png'),
+    png(400, 400, (x, y) => {
+      const r = Math.hypot(x - 200, y - 200);
+      return r >= 80 && r <= 140 ? [210, 30, 40, 255] : [255, 255, 255, 255];
+    }),
+  );
   // An EPS header and nothing more: enough to be recognised and refused.
   writeFileSync(
     join(OUT, 'logo.eps'),

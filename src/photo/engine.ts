@@ -9,6 +9,7 @@ import { clearFaintPixels, hasTransparentPixelsIn, trimBounds } from '@/image/tr
 import { maskFromRgba, type MaskCells } from '@/model/mask';
 import { screenInPlace, type HalftoneSettings } from '@/photo/halftone';
 import { downscale } from '@/photo/ops/geometry';
+import { softCount, type SoftCount } from '@/photo/ops/transparency';
 import { replay } from '@/photo/recipe';
 import type { EditStep, PixelRect, Rgba, StepResult } from '@/photo/types';
 
@@ -48,6 +49,7 @@ interface Scaled {
 
 export class PhotoEngine {
   private readonly scaled = new Map<PreviewQuality, Scaled>();
+  private counted: { key: string; count: SoftCount } | null = null;
 
   constructor(private readonly root: Rgba) {}
 
@@ -73,6 +75,22 @@ export class PhotoEngine {
     const result = replay(image, steps, { scale });
     if (dots) screenInPlace(result.image, dots.settings, result.scale / dots.mmPerRootPx);
     return result;
+  }
+
+  /**
+   * Soft and inked pixels of the recipe at full size, after the faint haze is cleared as Done
+   * clears it: counted on the preview, a shrunk hard edge would look soft.
+   */
+  softCount(steps: readonly EditStep[]): SoftCount {
+    // Opening Transparency again on the same steps asks again: a full-size replay is slow on a
+    // phone, so the last answer is kept.
+    const key = JSON.stringify(steps);
+    if (this.counted?.key === key) return this.counted.count;
+    const { data } = replay(this.root, steps, { scale: 1 }).image;
+    clearFaintPixels(data);
+    const count = softCount({ width: 1, height: data.length / 4, data });
+    this.counted = { key, count };
+    return count;
   }
 
   /**

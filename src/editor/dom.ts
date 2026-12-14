@@ -44,6 +44,11 @@ const PATHS: Record<string, string> = {
   compare: 'M12 3v18M4 5h16v14H4z',
   check: 'M5 12.5l4.5 4.5L19 7.5',
   halftone: 'M6 6h.01M12 6h.01M18 6h.01M9 12h.01M15 12h.01M6 18h.01M12 18h.01M18 18h.01',
+  background: 'M4 4h16v16H4zM4 20 20 4M4 12l8-8M12 20l8-8',
+  edges: 'M4 4h16v16H4zM8 8h8v8H8z',
+  knockout: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
+  transparency: 'M4 4h16v16H4zM4 12h8v8M12 4v8h8',
+  eyedropper: 'M15 4l5 5-2 2-5-5zM14 7l-9 9v4h4l9-9',
 };
 
 /** An inline SVG icon (stroke style). Unknown names render nothing. */
@@ -227,6 +232,12 @@ export function revealInOwnBox(target: HTMLElement): void {
   const inner = target.getBoundingClientRect();
   if (inner.top < outer.top) box.scrollTop -= outer.top - inner.top;
   else if (inner.bottom > outer.bottom) box.scrollTop += inner.bottom - outer.bottom;
+}
+
+/** Marks the radio of `group` whose value is `value` as checked, and the others not. */
+export function checkRadio(group: HTMLElement, value: string | number): void {
+  for (const b of group.querySelectorAll<HTMLElement>('[role="radio"]'))
+    b.setAttribute('aria-checked', String(b.dataset['value'] === String(value)));
 }
 
 /** A row of buttons that act as radio buttons; `onChange` gets the value picked. */

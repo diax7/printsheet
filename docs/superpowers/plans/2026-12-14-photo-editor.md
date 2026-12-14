@@ -877,6 +877,44 @@ erase and 128 means restore.
 - `a stroke after a crop stays in place when the crop is removed`
 - `tap area erases only the connected region`
 
+**Revised (2026-12-14, decided while the owner is away): strokes, not mask images.** A stroke is
+saved as its geometry in root pixels, not as a root-size mask image. This keeps the recipe plain
+JSON: no `mask:` storage prefix, no sweep, no project-file entries and no `checkNoOverlap` change,
+and it replays at any preview scale. A stroke stays in place when an earlier crop or turn is
+removed, because its points are in root pixels and are mapped through the frame at replay.
+
+**Steps (both PIXEL tools, so they keep size and place):**
+- `{ tool: 'brush'; mode: 'erase' | 'restore'; radius: number; points: number[] }`
+  - `radius` in root pixels, 1 to 2000. `points` is flat `x, y` pairs in root pixels, 1 to 4000
+    points (2 to 8000 numbers), each inside the root (with the radius as margin).
+  - The stroke is hard-edged: covered pixels are fully erased or fully restored, so it never adds
+    soft pixels (they print badly).
+  - **Restore** copies the pixels as they are with only Crop, Turn and Adjust applied up to this
+    step: what the earlier clean-up steps and strokes removed comes back, in its adjusted colour.
+    Replay keeps that plain copy in step with the image only when the recipe has a restore stroke.
+- `{ tool: 'area'; x: number; y: number; tolerance: number }`
+  - Tap to erase: the pixels connected to the tapped one (4-connected) whose colour is within the
+    Lab tolerance (0 to 100) of it become transparent. A tap on a transparent pixel adds nothing.
+
+**Tool (`ui/tools/erase.ts`, key E, `pans: false`):**
+- Mode: Erase, Restore, Tap area. Size slider in screen pixels (converted to root pixels when a
+  stroke starts, so zooming in gives a finer stroke). Tolerance slider for Tap area.
+- While dragging, the stroke draws on the stage overlay; lifting commits it with `ctx.commit` as
+  one undoable step. Mode and size survive the reopen after each commit.
+- A second finger before the stroke has moved past 6 px cancels it, and the stage pinches.
+- Points closer than a quarter of the radius to the last kept point are dropped; a stroke that
+  reaches 4000 points is committed and the next one starts where it ended.
+
+**Tests:**
+- unit `an erase stroke clears a capsule and nothing outside it`
+- unit `restore brings back pixels a background step removed`
+- unit `a stroke after a crop stays in place when the crop is removed`
+- unit `tap area erases only the connected region`
+- unit `preview at scale 0.25 erases the same place as full size`
+- unit validate: radius and point bounds, odd point count refused
+- e2e: one drag adds one Erase step; Restore after Background brings back the centre; Tap area on
+  the ring's white inside clears only that; phone: a second finger cancels the stroke.
+
 ### Task 3.4: Edges and Knockout
 
 **Files:** `ops/edges.ts`, `ops/knockout.ts`, and their tools.

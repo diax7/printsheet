@@ -18,11 +18,23 @@ import { buildLayout, type EditorLayout } from '@/photo/ui/layout';
 import { createStage, type StageView } from '@/photo/ui/stage';
 import type { Tool, ToolContext, ToolPanel } from '@/photo/ui/tool';
 import { adjustTool } from '@/photo/ui/tools/adjust';
+import { backgroundTool } from '@/photo/ui/tools/background';
 import { cropTool } from '@/photo/ui/tools/crop';
+import { edgesTool } from '@/photo/ui/tools/edges';
 import { halftoneTool } from '@/photo/ui/tools/halftone';
+import { knockoutTool } from '@/photo/ui/tools/knockout';
+import { transparencyTool } from '@/photo/ui/tools/transparency';
 import type { Store } from '@/store/store';
 
-export const PHOTO_TOOLS: readonly Tool[] = [cropTool, adjustTool, halftoneTool];
+export const PHOTO_TOOLS: readonly Tool[] = [
+  cropTool,
+  backgroundTool,
+  edgesTool,
+  knockoutTool,
+  transparencyTool,
+  adjustTool,
+  halftoneTool,
+];
 
 const ZOOM_STEP = 1.25;
 const NOTICE_MS = 2000;
@@ -494,7 +506,12 @@ class PhotoEditor {
         this.session
           ? this.session.still(before)
           : Promise.reject(new Error('The photo is still opening.')),
+      softCount: () =>
+        this.session
+          ? this.session.softCount(before)
+          : Promise.reject(new Error('The photo is still opening.')),
       showShirt: (hex) => this.showShirt(hex),
+      openTool: (id) => this.switchTool(id),
     };
     this.open = { tool, panel: tool.open(ctx), index };
     const { ui } = this;
@@ -505,6 +522,14 @@ class PhotoEditor {
     this.stage.setGestures({ pans: tool.pans, holdCompares: tool.pans });
     this.render();
     this.refresh();
+  }
+
+  /** Closes the open tool without applying it and opens tool `id`. */
+  private switchTool(id: string): void {
+    const tool = PHOTO_TOOLS.find((t) => t.id === id);
+    if (!tool) return;
+    this.closeTool();
+    this.openTool(tool, null);
   }
 
   /** The photo on a shirt of this colour; no background swatch is pressed then. */

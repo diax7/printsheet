@@ -1,3 +1,8 @@
+import type { BackgroundSettings } from '@/photo/ops/background';
+import type { EdgeSettings } from '@/photo/ops/edges';
+import type { KnockoutSettings } from '@/photo/ops/knockout';
+import type { TransparencySettings } from '@/photo/ops/transparency';
+
 /**
  * The Photo Editor's data: an edited image is its root original plus an ordered list of steps
  * (the recipe), replayed from the root whenever it is shown, re-edited or saved.
@@ -23,11 +28,33 @@ export type EditStep =
   /** Quarter turns clockwise, then mirrors, relative to the image as the step before left it. */
   | { id: string; tool: 'turn'; quarter: 0 | 1 | 2 | 3; flipX: boolean; flipY: boolean }
   /** Each from -100 to 100; 0 changes nothing. */
-  | { id: string; tool: 'adjust'; brightness: number; contrast: number; saturation: number };
+  | { id: string; tool: 'adjust'; brightness: number; contrast: number; saturation: number }
+  | ({ id: string; tool: 'background' } & BackgroundSettings)
+  | ({ id: string; tool: 'edges' } & EdgeSettings)
+  | ({ id: string; tool: 'knockout' } & KnockoutSettings)
+  | ({ id: string; tool: 'transparency' } & TransparencySettings);
 
 export type EditTool = EditStep['tool'];
 
-export const EDIT_TOOLS: readonly EditTool[] = ['crop', 'turn', 'adjust'];
+export const EDIT_TOOLS: readonly EditTool[] = [
+  'crop',
+  'turn',
+  'adjust',
+  'background',
+  'edges',
+  'knockout',
+  'transparency',
+];
+
+/** The tools that change pixels in place and keep the image's size and place. */
+export const PIXEL_TOOLS = [
+  'background',
+  'edges',
+  'knockout',
+  'transparency',
+] as const satisfies readonly EditTool[];
+
+export type PixelStep = Extract<EditStep, { tool: (typeof PIXEL_TOOLS)[number] }>;
 
 /** A recipe longer than this is refused: no real edit needs it, and replay time grows with it. */
 export const MAX_EDIT_STEPS = 500;

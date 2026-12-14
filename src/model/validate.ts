@@ -204,6 +204,42 @@ function px(v: unknown, what: string, min: number, max: number): number {
   return n;
 }
 
+type StepFields = Record<string, unknown>;
+
+/** The clean-up steps: each value inside the range its tool can set. */
+const PIXEL_STEPS = {
+  background: (v: StepFields, at: string) => {
+    const colour = v['colour'];
+    if (typeof colour !== 'string' || !HEX_COLOUR.test(colour)) {
+      throw new InvalidSheetError(`${at} colour must be a colour like #ffffff`);
+    }
+    return {
+      tool: 'background' as const,
+      colour,
+      tolerance: num(v['tolerance'], `${at} tolerance`, 0, 100),
+      mode: oneOf(v['mode'], `${at} mode`, ['edges', 'everywhere'] as const),
+      soft: bool(v['soft'], `${at} soft edge`),
+    };
+  },
+  edges: (v: StepFields, at: string) => ({
+    tool: 'edges' as const,
+    shrink: px(v['shrink'], `${at} shrink`, 0, 2) as 0 | 1 | 2,
+    fringe: bool(v['fringe'], `${at} fringe`),
+  }),
+  knockout: (v: StepFields, at: string) => ({
+    tool: 'knockout' as const,
+    colour: oneOf(v['colour'], `${at} colour`, ['black', 'white'] as const),
+    fade: num(v['fade'], `${at} fade`, 0, 100),
+    tolerance: num(v['tolerance'], `${at} tolerance`, 0, 50),
+  }),
+  // "show" only marks soft pixels on the preview; a saved step always fixes them.
+  transparency: (v: StepFields, at: string) => ({
+    tool: 'transparency' as const,
+    mode: oneOf(v['mode'], `${at} mode`, ['solid', 'remove'] as const),
+    threshold: px(v['threshold'], `${at} threshold`, 1, 254),
+  }),
+};
+
 /** One recipe step, checked against the root original's size (crop rects are in its pixels). */
 function parseEditStep(
   v: unknown,
@@ -217,6 +253,9 @@ function parseEditStep(
     throw new InvalidSheetError(`Edit step ${index + 1} has an unknown tool`);
   }
   const id = stepId(v['id'], `Edit step ${index + 1} id`, seen);
+  if (Object.hasOwn(PIXEL_STEPS, tool)) {
+    return { id, ...PIXEL_STEPS[tool as keyof typeof PIXEL_STEPS](v, at) };
+  }
   if (tool === 'crop') {
     const r = isRecord(v['rect']) ? v['rect'] : {};
     const x = px(r['x'], `${at} left`, 0, root.widthPx - 1);

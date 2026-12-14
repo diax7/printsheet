@@ -1,0 +1,76 @@
+/**
+ * Edges: shrinks the art by whole pixels (a choke, so no halo of the old background prints) and
+ * removes the fringe, the light or dark rim a removed background leaves in the edge pixels'
+ * colour, by giving each edge pixel the colour of the solid art beside it.
+ */
+import type { Rgba } from '@/photo/types';
+
+export interface EdgeSettings {
+  /** Pixels taken off the outline at full size: 0, 1 or 2. */
+  shrink: 0 | 1 | 2;
+  fringe: boolean;
+}
+
+const inked = (data: Uint8ClampedArray, k: number): boolean => (data[k * 4 + 3] as number) > 0;
+
+/** Whether inked pixel (x, y) has a clear pixel (or the image's edge) beside it. */
+function onOutline(img: Rgba, x: number, y: number): boolean {
+  const { width: w, height: h, data } = img;
+  const k = y * w + x;
+  if (x === 0 || y === 0 || x === w - 1 || y === h - 1) return true;
+  return !inked(data, k - 1) || !inked(data, k + 1) || !inked(data, k - w) || !inked(data, k + w);
+}
+
+/** The inked pixels on the outline, by index. */
+function outline(img: Rgba): number[] {
+  const { width: w, height: h, data } = img;
+  const out: number[] = [];
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (inked(data, y * w + x) && onOutline(img, x, y)) out.push(y * w + x);
+    }
+  }
+  return out;
+}
+
+/** The mean colour of the solid pixels around pixel k, or null when it has none. */
+function solidAround(img: Rgba, k: number): [number, number, number] | null {
+  const { width: w, height: h, data } = img;
+  const x = k % w;
+  const y = Math.floor(k / w);
+  const sum = [0, 0, 0];
+  let count = 0;
+  for (let ny = Math.max(0, y - 1); ny <= Math.min(h - 1, y + 1); ny++) {
+    for (let nx = Math.max(0, x - 1); nx <= Math.min(w - 1, x + 1); nx++) {
+      const n = (ny * w + nx) * 4;
+      if (data[n + 3] !== 255 || onOutline(img, nx, ny)) continue;
+      for (let c = 0; c < 3; c++) sum[c] = (sum[c] as number) + (data[n + c] as number);
+      count++;
+    }
+  }
+  return count ? (sum.map((v) => v / count) as [number, number, number]) : null;
+}
+
+/**
+ * Takes `rings` outline rings off. On a shrunk preview a ring is a fraction of a pixel: whole
+ * rings go, and the last one fades by its fraction, so 1 px and 2 px look different there too.
+ * At full size it is exact.
+ */
+function shrinkBy(img: Rgba, rings: number): void {
+  const { data } = img;
+  for (let r = 0; r < Math.floor(rings); r++) {
+    for (const k of outline(img)) data.fill(0, k * 4, k * 4 + 4);
+  }
+  const part = rings - Math.floor(rings);
+  if (part <= 0) return;
+  for (const k of outline(img)) data[k * 4 + 3] = (data[k * 4 + 3] as number) * (1 - part);
+}
+
+/** Shrinks and cleans the edges in place; `scale` is pixels per full-size pixel. */
+export function applyEdges(img: Rgba, s: EdgeSettings, scale = 1): void {
+  const { data } = img;
+  shrinkBy(img, s.shrink * scale);
+  if (!s.fringe) return;
+  const colours = outline(img).map((k) => [k, solidAround(img, k)] as const);
+  for (const [k, colour] of colours) if (colour) data.set(colour, k * 4);
+}

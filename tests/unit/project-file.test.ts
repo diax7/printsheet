@@ -364,6 +364,37 @@ describe('project file with photo edits', () => {
     expect((await parseProject(file)).sheet).toEqual(dotted);
   });
 
+  it('clean-up steps write version 6 and read back; a step out of range refuses the edit', async () => {
+    const cleanUp: EditStep[] = [
+      { id: 'c1', tool: 'background', colour: '#ffffff', tolerance: 20, mode: 'edges', soft: true },
+      { id: 'c2', tool: 'edges', shrink: 1, fringe: true },
+      { id: 'c3', tool: 'knockout', colour: 'black', tolerance: 10, fade: 30 },
+      { id: 'c4', tool: 'transparency', mode: 'solid', threshold: 128 },
+    ];
+    const cleaned = new Map(withEdit);
+    cleaned.set('a1', { ...edited, edit: { ...edited.edit!, steps: cleanUp } });
+    const file = await serializeProject(sheet, cleaned);
+    expect(await versionOf(file)).toBe(6);
+    expect((await parseProject(file)).assets.get('a1')?.edit?.steps).toEqual(cleanUp);
+    for (const bad of [
+      { ...cleanUp[0], colour: 'white' },
+      { ...cleanUp[1], shrink: 3 },
+      { ...cleanUp[2], colour: 'red' },
+      // The preview's marking mode is never saved.
+      { ...cleanUp[3], mode: 'show' },
+    ]) {
+      const tampered = await withHeader(file, (h) => {
+        const list = h['assets'] as Array<Record<string, unknown>>;
+        const entry = list.find((a) => a['id'] === 'a1');
+        const edit = entry?.['edit'] as Record<string, unknown>;
+        edit['steps'] = [bad];
+      });
+      const opened = await parseProject(tampered);
+      expect(opened.assets.get('a1')?.edit).toBeUndefined();
+      expect(opened.editsDropped).toBe(1);
+    }
+  });
+
   it('a sheet without edits still writes version 1, 2 or 3 as before', async () => {
     expect(await versionOf(await serializeProject(sheet, assets))).toBe(1);
     const split = { ...sheet, settings: { ...sheet.settings, layout: 'split' as const } };
