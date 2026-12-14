@@ -3,7 +3,8 @@
  * so all of them follow the same rules: the design limit (everything made must also save and
  * reopen) and locked designs being protected from deletion.
  */
-import { moveOntoSheets, placeCopies, MAX_COPIES } from '@/model/arrange';
+import { moveOntoSheets } from '@/model/arrange';
+import { groupDesigns, MAX_QUANTITY, setQuantity } from '@/model/groups';
 import {
   duplicateDesigns,
   moveOntoSheet,
@@ -33,20 +34,36 @@ export function duplicateSelected(store: Store, ids: readonly string[]): void {
   store.commit(result.sheet, { selection: result.newIds });
 }
 
-/** Add `count` copies of one design; returns false when the request was refused. */
-export function addCopies(store: Store, id: string, name: string, count: number): boolean {
-  if (!Number.isInteger(count) || count < 1 || count > MAX_COPIES) {
-    toast(`Enter a number of copies from 1 to ${MAX_COPIES}.`, 'error');
+/**
+ * Set how many copies of a design's row are on the sheet (the quantity counter, its dialog and
+ * the right panel). Quick changes to one row merge into one undo step. New copies join the
+ * selection only when the whole row of several copies was selected (its row was tapped), so the
+ * right panel of one chosen design does not jump to several.
+ *
+ * Returns false when nothing changed: a quantity that is not a whole number in range, the design
+ * limit, or locked copies that cannot be removed. Each case tells the user why.
+ */
+export function changeQuantity(store: Store, key: string, target: number): boolean {
+  const { sheet, selection } = store.get();
+  const group = groupDesigns(sheet.designs).find((g) => g.key === key);
+  if (!group) return false;
+  const have = group.ids.length;
+  const most = have + MAX_QUANTITY;
+  if (!Number.isInteger(target) || target < 1 || target > most) {
+    toast(`Enter a quantity from 1 to ${most}.`, 'error');
     return false;
   }
-  const { sheet } = store.get();
-  if (roomForDesigns(sheet) < count) {
-    toast(LIMIT_MESSAGE, 'error');
-    return false;
-  }
-  const result = placeCopies(sheet, id, count, newId);
-  store.commit(result.sheet, { selection: [id, ...result.newIds] });
-  toast(`Added ${count} ${count === 1 ? 'copy' : 'copies'} of "${name}".`);
+  if (target === have) return false;
+  const result = setQuantity(sheet, key, target, newId, new Set(selection));
+  if (result.count < target && target > have) toast(LIMIT_MESSAGE, 'error');
+  if (result.count > target) toast('Locked copies were kept. Unlock them to lower the quantity.');
+  if (result.sheet === sheet) return false;
+  const chosen = new Set(selection);
+  const wholeRow = have > 1 && group.ids.every((id) => chosen.has(id));
+  store.commit(result.sheet, {
+    mergeKey: `quantity:${key}`,
+    ...(wholeRow ? { selection: [...selection, ...result.newIds] } : {}),
+  });
   return true;
 }
 

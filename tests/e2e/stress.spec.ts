@@ -92,10 +92,12 @@ test('handles 400 designs: copies, arrange, select all, move and export @stress'
   test.setTimeout(300_000);
   await addImages(page, ['f-shape.png']);
   await typeField(page, '#insp-width', '2');
-  await page.fill('#insp-copies', '399');
+  const quantity = page.locator('#inspector [data-part="qty-input"]');
   const copyFreeze = await longestFreeze(page, async () => {
-    await page.getByRole('button', { name: 'Add copies' }).click();
-    await expect(page.locator('#design-count')).toHaveText('400');
+    // A quantity adds at most 500 at once: 1 + 399 makes the 400.
+    await quantity.fill('400');
+    await quantity.press('Enter');
+    await expect(page.locator('#film-counts')).toHaveText(/400 prints/);
   });
   const moveFreeze = await longestFreeze(page, async () => {
     await page.keyboard.press('Control+a');

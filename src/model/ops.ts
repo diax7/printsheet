@@ -130,10 +130,24 @@ export function resizeKeepingCorner(
   widthMm: number,
   heightMm: number,
 ): Sheet {
+  return resizeEachKeepingCorner(sheet, [id], widthMm, heightMm);
+}
+
+/**
+ * `resizeKeepingCorner` for several designs at once (every copy of a row), in one pass over the
+ * sheet, so a row of thousands of copies resizes without a freeze.
+ */
+export function resizeEachKeepingCorner(
+  sheet: Sheet,
+  ids: readonly string[],
+  widthMm: number,
+  heightMm: number,
+): Sheet {
+  const wanted = new Set(ids);
   return {
     ...sheet,
     designs: sheet.designs.map((d) => {
-      if (d.id !== id) return d;
+      if (!wanted.has(d.id)) return d;
       const before = footprint(d);
       const resized = { ...d, widthMm, heightMm };
       const after = footprint(resized);

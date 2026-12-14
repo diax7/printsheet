@@ -218,7 +218,7 @@ test('each button of the one-design bar does what it says, one undo step each', 
   expect((await designs(page)).map((d) => d.id)).toEqual([original.id]);
 });
 
-test('More: flip vertically, layer order and add copies', async ({ page }) => {
+test('More: flip vertically, layer order and quantity', async ({ page }) => {
   await addImages(page, ['f-shape.png', 'bordered.png']);
   const [a, b] = await designs(page);
   if (!a || !b) throw new Error('missing designs');
@@ -244,11 +244,12 @@ test('More: flip vertically, layer order and add copies', async ({ page }) => {
   }
 
   await barButton(page, 'More').click();
-  await menuItem(page, 'Add copies…').click();
-  const dialog = page.locator('#copies-dialog');
+  await menuItem(page, 'Quantity…').click();
+  const dialog = page.locator('#quantity-dialog');
   await expect(dialog).toBeVisible();
-  await dialog.locator('#copies-count').fill('3');
-  await dialog.getByRole('button', { name: 'Add copies' }).click();
+  await expect(dialog.locator('#quantity-count')).toHaveValue('1');
+  await dialog.locator('#quantity-count').fill('4');
+  await dialog.getByRole('button', { name: 'Set quantity' }).click();
   await expect(dialog).toBeHidden();
   expect(await designs(page)).toHaveLength(5);
 });

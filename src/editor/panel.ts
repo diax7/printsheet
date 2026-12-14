@@ -1,8 +1,10 @@
 /**
  * Left panel: the film length (the number that costs money), the sheet settings with width
- * presets, and the list of every design with its size, sharpness and warnings.
+ * presets, and the list of designs: one row per print with its quantity, size, sharpness and
+ * warnings.
  */
 import { findIssues, type Issue } from '@/model/checks';
+import { groupDesigns, type DesignGroup } from '@/model/groups';
 import { dpiLevel, effectiveDpi, contentLengthMm } from '@/model/geometry';
 import { filmLengthMm, pageLengths } from '@/model/pages';
 import { formatCm } from '@/model/units';
@@ -10,14 +12,15 @@ import {
   MAX_SHEET_LENGTH_MM,
   MAX_WIDTH_MM,
   MIN_WIDTH_MM,
-  type Design,
   type ImageAsset,
   type Settings,
   type Sheet,
   type Spacing,
 } from '@/model/types';
 import { readyPreview } from '@/image/previews';
+import { changeQuantity } from '@/editor/actions';
 import { bindNumber, byId, el, icon, revealInOwnBox, setInputValue } from '@/editor/dom';
+import { PART, quantityControl } from '@/editor/quantity';
 import { allPresets, type Prefs } from '@/prefs';
 import type { AppState, Store } from '@/store/store';
 
@@ -47,18 +50,49 @@ function sizeText(sheet: Sheet, lengthMm: number): string {
   return `${used} sheet${used === 1 ? '' : 's'} of ${width} × ${formatCm(sheet.settings.pageLengthMm)} cm`;
 }
 
+/** "3 designs", or "3 designs, 42 prints" when rows hold several copies. */
+function designsText(rows: number, prints: number): string {
+  if (rows === 0) return 'No designs yet';
+  const designs = `${rows} design${rows === 1 ? '' : 's'}`;
+  return prints === rows ? designs : `${designs}, ${prints} prints`;
+}
+
 export interface PanelHandlers {
   onPresetMenu(): void;
   /** The user chose how the gap is measured; remembered for new sheets. */
   onSpacing(spacing: Spacing): void;
 }
 
+/** The warning flag's tooltip: each warning once, and on a row how many copies have it. */
+function warningTitle(
+  warnings: Issue[],
+  copies: number,
+  byKind: Map<Issue['kind'], number>,
+): string {
+  return [...new Set(warnings.map((w) => w.kind))]
+    .map((kind) =>
+      copies > 1
+        ? `${ISSUE_TEXT[kind]} (${byKind.get(kind) ?? 0} of ${copies} copies)`
+        : ISSUE_TEXT[kind],
+    )
+    .join('\n');
+}
+
+/**
+ * One row of the list: every copy of one print (same image, size and flips), with its quantity.
+ * The row's button chooses all the copies; the counter adds or removes them.
+ */
 function renderRow(
-  d: Design,
+  store: Store,
+  group: DesignGroup,
   asset: ImageAsset | undefined,
-  issues: Issue[],
-  selected: boolean,
+  issues: ReadonlyMap<string, Issue[]>,
+  marks: { selected: ReadonlySet<string>; locked: ReadonlySet<string> },
 ): HTMLLIElement {
+  const { selected } = marks;
+  const d = group.top;
+  const copies = group.ids.length;
+  const chosen = group.ids.filter((id) => selected.has(id)).length;
   const preview = readyPreview(d.assetId);
   const thumb = preview
     ? el('img', { class: 'thumb', src: preview.thumbUrl, alt: '' })
@@ -76,53 +110,74 @@ function renderRow(
       }),
     );
   }
-  const warnings = issues.filter((i) => i.kind !== 'ok-dpi' && i.kind !== 'low-dpi');
+  const byKind = new Map<Issue['kind'], number>();
+  const warnings: Issue[] = [];
+  for (const id of group.ids) {
+    const own = (issues.get(id) ?? []).filter((i) => i.kind !== 'ok-dpi' && i.kind !== 'low-dpi');
+    warnings.push(...own);
+    for (const kind of new Set(own.map((i) => i.kind)))
+      byKind.set(kind, (byKind.get(kind) ?? 0) + 1);
+  }
   if (warnings.length) {
     const serious = warnings.some((i) => isSerious(i.kind));
-    const flag = el(
-      'span',
-      {
-        class: `flag${serious ? ' danger' : ''}`,
-        title: [...new Set(warnings.map((w) => ISSUE_TEXT[w.kind]))].join('\n'),
-      },
-      icon('warning'),
+    flags.append(
+      el(
+        'span',
+        {
+          class: `flag${serious ? ' danger' : ''}`,
+          title: warningTitle(warnings, copies, byKind),
+        },
+        icon('warning'),
+      ),
     );
-    flags.append(flag);
   }
+  const anyLocked = group.ids.some((id) => marks.locked.has(id));
+  const box = el('input', {
+    type: 'checkbox',
+    class: 'design-check',
+    [PART]: 'check',
+    'aria-label': `Select ${d.name}`,
+    checked: chosen === copies,
+  });
+  box.indeterminate = chosen > 0 && chosen < copies;
+  const state = chosen === copies ? ' selected' : chosen > 0 ? ' partial' : '';
   return el(
     'li',
-    {
-      class: 'design-item',
-      role: 'option',
-      'aria-selected': selected ? 'true' : 'false',
-      tabindex: 0,
-      'data-id': d.id,
-    },
-    // Ticks this design in or out of a multi-selection; shown on a phone only (phone-shell.ts),
+    { class: `design-item${state}`, 'data-id': d.id, 'data-key': group.key },
+    // Ticks this row in or out of a multi-selection; shown on a phone only (phone-shell.ts),
     // where there is no Ctrl+click. The label around it is the finger-sized target.
+    el('label', { class: 'design-check-hit' }, box),
     el(
-      'label',
-      { class: 'design-check-hit' },
-      el('input', {
-        type: 'checkbox',
-        class: 'design-check',
-        'aria-label': `Select ${d.name}`,
-        checked: selected,
-      }),
-    ),
-    thumb,
-    el(
-      'div',
-      {},
-      el('div', { class: 'design-name', text: d.name }),
+      'button',
+      {
+        type: 'button',
+        class: 'design-pick',
+        [PART]: 'pick',
+        // A plain click replaces the selection, so this is a button, not a toggle; the label
+        // says how many copies the row holds and whether they are chosen.
+        'aria-label': [
+          d.name,
+          copies > 1 ? `${copies} copies` : '',
+          chosen === copies ? 'selected' : '',
+        ]
+          .filter(Boolean)
+          .join(', '),
+      },
+      thumb,
       el(
-        'div',
-        { class: 'design-meta' },
-        fileBadge(asset),
-        `${formatCm(d.widthMm)} × ${formatCm(d.heightMm)} cm${d.locked ? ', locked' : ''}`,
+        'span',
+        { class: 'design-text' },
+        el('span', { class: 'design-name', text: d.name }),
+        el(
+          'span',
+          { class: 'design-meta' },
+          fileBadge(asset),
+          `${formatCm(d.widthMm)} × ${formatCm(d.heightMm)} cm${anyLocked ? ', locked' : ''}`,
+        ),
       ),
     ),
     flags,
+    quantityControl(store, group, true),
   );
 }
 
@@ -191,27 +246,46 @@ export function mountPanel(
     });
   }
 
+  /** The ids of the copies in the row an event happened in. */
+  const rowIds = (target: EventTarget | null): string[] => {
+    const key = (target as HTMLElement).closest<HTMLElement>('[data-key]')?.dataset['key'];
+    if (!key) return [];
+    return groupDesigns(store.get().sheet.designs).find((g) => g.key === key)?.ids ?? [];
+  };
   list.addEventListener('click', (event) => {
-    const row = (event.target as HTMLElement).closest<HTMLElement>('[data-id]');
-    const id = row?.dataset['id'];
-    if (!id) return;
-    const current = store.get().selection;
+    const ids = rowIds(event.target);
+    if (ids.length === 0) return;
     if (event.shiftKey || event.ctrlKey || event.metaKey) {
-      store.setSelection(current.includes(id) ? current.filter((s) => s !== id) : [...current, id]);
+      const current = store.get().selection;
+      const all = ids.every((id) => current.includes(id));
+      store.setSelection(
+        all ? current.filter((s) => !ids.includes(s)) : [...new Set([...current, ...ids])],
+      );
     } else {
-      store.setSelection([id]);
+      store.setSelection(ids);
     }
   });
   list.addEventListener('keydown', (event) => {
-    const row = (event.target as HTMLElement).closest<HTMLElement>('[data-id]');
-    if (!row) return;
-    if (event.key === 'Enter' || event.key === ' ') {
+    const target = event.target as HTMLElement;
+    const row = target.closest<HTMLElement>('[data-key]');
+    // The counter's own keys (arrows step the number, Enter sets it) are not the list's.
+    if (!row || target.closest('.qty')) return;
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
-      store.setSelection([row.dataset['id'] ?? '']);
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
+      // Not also the sheet's arrow keys, which would nudge the selected designs.
+      event.stopPropagation();
       const next = event.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling;
-      (next as HTMLElement | null)?.focus();
+      next?.querySelector<HTMLElement>('.design-pick')?.focus();
+    } else if (
+      !(event.ctrlKey || event.metaKey || event.altKey) &&
+      (event.key === '+' || event.key === '=' || event.key === '-')
+    ) {
+      event.preventDefault();
+      // The quantity, not the sheet's zoom keys.
+      event.stopPropagation();
+      const key = row.dataset['key'] ?? '';
+      const ids = rowIds(row);
+      changeQuantity(store, key, ids.length + (event.key === '-' ? -1 : 1));
     }
   });
 
@@ -226,16 +300,15 @@ export function mountPanel(
 
     meters.textContent = (length / 1000).toFixed(2);
     size.textContent = sizeText(sheet, length);
-    const serious = [...issues.values()].filter((found) =>
-      found.some((i) => isSerious(i.kind)),
-    ).length;
-    const warned = [...issues.values()].filter((found) =>
-      found.some((i) => !isSerious(i.kind) && i.kind !== 'ok-dpi'),
-    ).length;
+    const groups = groupDesigns(sheet.designs);
+    const rowsWith = (test: (found: Issue[]) => boolean): number =>
+      groups.filter((g) => g.ids.some((id) => test(issues.get(id) ?? []))).length;
+    const serious = rowsWith((found) => found.some((i) => isSerious(i.kind)));
+    const warned = rowsWith(
+      (found) => !found.some((i) => isSerious(i.kind)) && found.some((i) => i.kind !== 'ok-dpi'),
+    );
     counts.replaceChildren(
-      sheet.designs.length === 0
-        ? 'No designs yet'
-        : `${sheet.designs.length} design${sheet.designs.length === 1 ? '' : 's'}`,
+      designsText(groups.length, sheet.designs.length),
       ...(serious
         ? [
             ', ',
@@ -273,29 +346,38 @@ export function mountPanel(
       button.setAttribute('aria-checked', String(button.dataset['spacing'] === settings.spacing));
     }
 
-    designCount.textContent = String(sheet.designs.length);
+    designCount.textContent = String(groups.length);
     const listKey = JSON.stringify([sheet.designs, selection, [...issues], [...assets.keys()]]);
     if (listKey === lastListKey) return;
     lastListKey = listKey;
-    const focusedId = (document.activeElement as HTMLElement | null)
-      ?.closest?.('[data-id]')
-      ?.getAttribute('data-id');
+    // Drawing again replaces the row's controls; put the focus back on the same one.
+    const active = document.activeElement as HTMLElement | null;
+    const focusedKey = list.contains(active)
+      ? active?.closest('[data-key]')?.getAttribute('data-key')
+      : null;
+    const focusedPart = active?.getAttribute(PART) ?? 'pick';
     const selected = new Set(selection);
+    const locked = new Set(sheet.designs.filter((d) => d.locked).map((d) => d.id));
     // Top of the stack first, like layers in a design tool.
-    const rows = sheet.designs
-      .toReversed()
-      .map((d) => renderRow(d, assets.get(d.assetId), issues.get(d.id) ?? [], selected.has(d.id)));
+    const rows = groups.map((g) =>
+      renderRow(store, g, assets.get(g.top.assetId), issues, { selected, locked }),
+    );
     list.replaceChildren(
       ...(rows.length
         ? rows
         : [el('li', { class: 'list-empty', text: 'Designs you add appear here.' })]),
     );
-    if (focusedId) {
-      list
-        .querySelector<HTMLElement>(`[data-id="${CSS.escape(focusedId)}"]`)
-        ?.focus({ preventScroll: true });
+    if (focusedKey) {
+      const row = list.querySelector<HTMLElement>(`[data-key="${CSS.escape(focusedKey)}"]`);
+      const part = row?.querySelector<HTMLElement>(`[${PART}="${focusedPart}"]`);
+      (part && !(part as HTMLButtonElement).disabled
+        ? part
+        : row?.querySelector<HTMLElement>('.design-pick')
+      )?.focus({ preventScroll: true });
     }
-    const selectedRow = list.querySelector<HTMLElement>('[aria-selected="true"]');
+    const selectedRow = list.querySelector<HTMLElement>(
+      '.design-item.selected, .design-item.partial',
+    );
     if (selectedRow) revealInOwnBox(selectedRow);
   }
 

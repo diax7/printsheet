@@ -1,28 +1,33 @@
 /**
  * Right panel: everything about the selection. One design: name, exact size in cm (typed),
- * angle, flips, lock, copies, layer order, alignment to the sheet. Several: align, distribute,
- * duplicate, arrange, delete. Nothing selected: what to do next, and a way to the shortcuts.
+ * angle, flips, lock, quantity, layer order, alignment to the sheet. Several: align, distribute,
+ * duplicate, arrange, delete; when they are every copy of one row (its row tapped in the list),
+ * also the print's name, size, flips and quantity for all of them. Nothing selected: what to do
+ * next, and a way to the shortcuts.
  *
  * A locked design is read-only here: its size, angle, flips and position cannot change and it
  * cannot be deleted until it is unlocked.
  */
 import { align, distribute, type AlignEdge } from '@/model/align';
-import { MAX_COPIES } from '@/model/arrange';
 import { findIssues, type Issue } from '@/model/checks';
+import { groupDesigns, groupKey, wholeGroup, type DesignGroup } from '@/model/groups';
 import { dpiLevel, effectiveDpi, unionFootprint } from '@/model/geometry';
-import { normalizeAngle, reorder, resizeKeepingCorner, rotateBy, updateDesign } from '@/model/ops';
+import {
+  normalizeAngle,
+  reorder,
+  resizeEachKeepingCorner,
+  roomForDesigns,
+  rotateBy,
+  updateDesign,
+  updateDesigns,
+} from '@/model/ops';
 import { formatCm } from '@/model/units';
 import { MAX_SIZE_MM, MIN_SIZE_MM, type Design, type Sheet } from '@/model/types';
 import { readyPreview } from '@/image/previews';
-import {
-  addCopies,
-  deleteUnlocked,
-  duplicateSelected,
-  sheetFix,
-  toggleLock,
-} from '@/editor/actions';
+import { deleteUnlocked, duplicateSelected, sheetFix, toggleLock } from '@/editor/actions';
 import { byId, el, icon, readNumber, setInputValue, toast } from '@/editor/dom';
 import { fileBadge, ISSUE_TEXT, isSerious, VECTOR_TEXT } from '@/editor/panel';
+import { PART, quantityControl } from '@/editor/quantity';
 import { openShortcuts } from '@/editor/shortcuts';
 import type { Store } from '@/store/store';
 
@@ -107,7 +112,11 @@ function typedSize(
   return size.every((v) => v >= MIN_SIZE_MM && v <= MAX_SIZE_MM) ? size : null;
 }
 
-function sizeFields(ctx: Ctx, d: Design): HTMLElement {
+/**
+ * Width, height and (for one copy) angle. With several ids, every copy of a row gets the size
+ * typed, each keeping its own top-left corner, so the row stays one row.
+ */
+function sizeFields(ctx: Ctx, d: Design, ids: readonly string[], locked: boolean): HTMLElement {
   const field = (id: string, label: string, step: string): HTMLInputElement =>
     el('input', {
       type: 'number',
@@ -115,7 +124,7 @@ function sizeFields(ctx: Ctx, d: Design): HTMLElement {
       inputmode: 'decimal',
       id,
       'aria-label': label,
-      disabled: d.locked,
+      disabled: locked,
     });
   const w = field('insp-width', 'Width in cm', '0.1');
   const h = field('insp-height', 'Height in cm', '0.1');
@@ -127,7 +136,7 @@ function sizeFields(ctx: Ctx, d: Design): HTMLElement {
     type: 'checkbox',
     id: 'insp-ratio',
     checked: true,
-    disabled: d.locked,
+    disabled: locked,
   });
   const apply = (which: 'w' | 'h'): void => {
     const input = which === 'w' ? w : h;
@@ -139,7 +148,7 @@ function sizeFields(ctx: Ctx, d: Design): HTMLElement {
       toast(`Enter a size from ${MIN_SIZE_MM / 10} to ${MAX_SIZE_MM / 10} cm.`, 'error');
       return;
     }
-    ctx.commit(resizeKeepingCorner(ctx.store.get().sheet, d.id, size[0], size[1]));
+    ctx.commit(resizeEachKeepingCorner(ctx.store.get().sheet, ids, size[0], size[1]));
   };
   w.addEventListener('change', () => apply('w'));
   h.addEventListener('change', () => apply('h'));
@@ -158,21 +167,31 @@ function sizeFields(ctx: Ctx, d: Design): HTMLElement {
       el('label', { class: 'field' }, el('span', { text: 'Height (cm)' }), h),
     ),
     el('label', { class: 'checkbox' }, keep, 'Keep proportions'),
-    el(
-      'label',
-      { class: 'field', style: 'margin-top:10px' },
-      el('span', { text: 'Angle (degrees)' }),
-      a,
-    ),
+    ids.length === 1
+      ? el(
+          'label',
+          { class: 'field', style: 'margin-top:10px' },
+          el('span', { text: 'Angle (degrees)' }),
+          a,
+        )
+      : null,
   );
 }
 
-function summarySection(ctx: Ctx, d: Design, issues: Issue[]): HTMLElement {
+/** Preview, size, sharpness and warnings; for a row, the warnings of all its copies. */
+function summarySection(
+  ctx: Ctx,
+  d: Design,
+  issues: ReadonlyMap<string, Issue[]>,
+  locked: boolean,
+): HTMLElement {
   const asset = ctx.store.get().assets.get(d.assetId);
   const preview = readyPreview(d.assetId);
   const dpi = asset ? effectiveDpi(d, asset) : 0;
-  const kinds = [...new Set(issues.map((i) => i.kind))];
-  const fix = sheetFix(ctx.store, [d.id], new Set(kinds.includes('outside') ? [d.id] : []));
+  const ids = [...issues.keys()];
+  const kinds = [...new Set([...issues.values()].flat().map((i) => i.kind))];
+  const outside = ids.filter((id) => issues.get(id)?.some((i) => i.kind === 'outside'));
+  const fix = sheetFix(ctx.store, ids, new Set(outside));
   return section(
     el(
       'div',
@@ -199,11 +218,12 @@ function summarySection(ctx: Ctx, d: Design, issues: Issue[]): HTMLElement {
           ),
         )
       : null,
-    fix ? textButton('arrange', fix.label, fix.run, 'btn btn-primary-soft', d.locked) : null,
+    fix ? textButton('arrange', fix.label, fix.run, 'btn btn-primary-soft', locked) : null,
   );
 }
 
-function detailsSection(ctx: Ctx, d: Design): HTMLElement {
+/** Name and size; with several ids (a whole row), each change goes to every copy. */
+function detailsSection(ctx: Ctx, d: Design, ids: readonly string[], locked: boolean): HTMLElement {
   const name = el('input', {
     type: 'text',
     id: 'insp-name',
@@ -213,11 +233,13 @@ function detailsSection(ctx: Ctx, d: Design): HTMLElement {
   setInputValue(name, d.name);
   name.addEventListener('change', () => {
     const value = name.value.trim();
-    if (value) ctx.commit(updateDesign(ctx.store.get().sheet, d.id, { name: value.slice(0, 120) }));
+    const patch = { name: value.slice(0, 120) };
+    if (value)
+      ctx.commit(updateDesigns(ctx.store.get().sheet, new Map(ids.map((id) => [id, patch]))));
   });
   return section(
     el('label', { class: 'field' }, el('span', { text: 'Name' }), name),
-    sizeFields(ctx, d),
+    sizeFields(ctx, d, ids, locked),
   );
 }
 
@@ -270,32 +292,8 @@ function arrangeSection(ctx: Ctx, d: Design): HTMLElement {
   );
 }
 
-function copiesSection(ctx: Ctx, d: Design): HTMLElement {
-  const copies = el('input', {
-    type: 'number',
-    min: '1',
-    max: String(MAX_COPIES),
-    step: '1',
-    value: '1',
-    id: 'insp-copies',
-    'aria-label': 'Number of copies',
-  });
-  return section(
-    el('h2', { text: 'Copies' }),
-    el(
-      'div',
-      { class: 'row' },
-      copies,
-      textButton('copies', 'Add copies', () => {
-        if (!addCopies(ctx.store, d.id, d.name, Number(readNumber(copies))))
-          copies.setAttribute('aria-invalid', 'true');
-      }),
-    ),
-    el('p', {
-      class: 'hint',
-      text: 'Copies go into free space on the sheet, keeping the cutting gap.',
-    }),
-  );
+function quantitySection(ctx: Ctx, group: DesignGroup): HTMLElement {
+  return section(el('h2', { text: 'Quantity' }), quantityControl(ctx.store, group));
 }
 
 function actionsSection(ctx: Ctx, ids: string[], locked: boolean): HTMLElement {
@@ -316,21 +314,61 @@ function actionsSection(ctx: Ctx, ids: string[], locked: boolean): HTMLElement {
   );
 }
 
+/** The row a design belongs to (its copies), for the quantity control. */
+function groupOf(ctx: Ctx, d: Design): DesignGroup {
+  const key = groupKey(d);
+  const found = groupDesigns(ctx.store.get().sheet.designs).find((g) => g.key === key);
+  return found ?? { key, ids: [d.id], top: d };
+}
+
 function renderSingle(ctx: Ctx, d: Design): HTMLElement {
   const { sheet, assets } = ctx.store.get();
   const issues = findIssues(sheet, assets, ctx.store.get().masks).get(d.id) ?? [];
   return el(
     'div',
     { class: 'inspector' },
-    summarySection(ctx, d, issues),
-    detailsSection(ctx, d),
+    summarySection(ctx, d, new Map([[d.id, issues]]), d.locked),
+    detailsSection(ctx, d, [d.id], d.locked),
     arrangeSection(ctx, d),
-    copiesSection(ctx, d),
+    quantitySection(ctx, groupOf(ctx, d)),
     actionsSection(ctx, [d.id], d.locked),
   );
 }
 
-function renderMany(ctx: Ctx, ids: string[]): HTMLElement {
+/**
+ * Every copy of one row selected (a tap on its row in the list): the print itself, whose name,
+ * size, flips and quantity go to all the copies. Size and flips wait while any copy is locked,
+ * as for one locked design.
+ */
+function groupSections(ctx: Ctx, group: DesignGroup): HTMLElement[] {
+  const { sheet, assets, masks } = ctx.store.get();
+  const all = findIssues(sheet, assets, masks);
+  const issues = new Map(group.ids.map((id) => [id, all.get(id) ?? []]));
+  const chosen = new Set(group.ids);
+  const anyLocked = sheet.designs.some((d) => chosen.has(d.id) && d.locked);
+  const top = group.top;
+  const flipAll = (axis: 'flipX' | 'flipY'): void => {
+    const patch = { [axis]: !top[axis] };
+    ctx.commit(updateDesigns(ctx.store.get().sheet, new Map(group.ids.map((id) => [id, patch]))));
+  };
+  return [
+    summarySection(ctx, top, issues, anyLocked),
+    detailsSection(ctx, top, group.ids, anyLocked),
+    quantitySection(ctx, group),
+    section(
+      el(
+        'div',
+        { class: 'tool-row' },
+        iconButton('flip-h', 'Flip all horizontally', () => flipAll('flipX'), anyLocked),
+        iconButton('flip-v', 'Flip all vertically', () => flipAll('flipY'), anyLocked),
+      ),
+      anyLocked ? el('p', { class: 'hint', text: 'Unlock all to change the size.' }) : null,
+    ),
+  ];
+}
+
+/** Several designs; when they are exactly the copies of one row, that print comes first. */
+function renderMany(ctx: Ctx, ids: string[], group: DesignGroup | null): HTMLElement {
   const { sheet } = ctx.store.get();
   const chosen = sheet.designs.filter((d) => ids.includes(d.id));
   const box = unionFootprint(chosen);
@@ -341,15 +379,19 @@ function renderMany(ctx: Ctx, ids: string[]): HTMLElement {
   return el(
     'div',
     { class: 'inspector' },
-    section(
-      el('p', { class: 'big-size', text: `${chosen.length} designs` }),
-      box
-        ? el('p', {
-            class: 'hint',
-            text: `Together ${formatCm(box.maxX - box.minX)} × ${formatCm(box.maxY - box.minY)} cm`,
-          })
-        : null,
-    ),
+    ...(group
+      ? groupSections(ctx, group)
+      : [
+          section(
+            el('p', { class: 'big-size', text: `${chosen.length} designs` }),
+            box
+              ? el('p', {
+                  class: 'hint',
+                  text: `Together ${formatCm(box.maxX - box.minX)} × ${formatCm(box.maxY - box.minY)} cm`,
+                })
+              : null,
+          ),
+        ]),
     section(
       el('h2', { text: 'Align' }),
       alignRow(ctx, ids, false),
@@ -442,23 +484,43 @@ export function mountInspector(
     const issues = [...findIssues(sheet, assets, masks).entries()].filter(([id]) =>
       selection.includes(id),
     );
-    const key = JSON.stringify([chosen, selection.length, issues, sheet.settings]);
+    const groups = groupDesigns(sheet.designs);
+    const counts = groups.filter((g) => g.ids.some((id) => selection.includes(id)));
+    const key = JSON.stringify([
+      chosen,
+      selection.length,
+      issues,
+      sheet.settings,
+      counts.map((g) => g.ids.length),
+      roomForDesigns(sheet) === 0,
+    ]);
     if (key === lastKey) return;
     lastKey = key;
     // Re-rendering replaces the inputs; put focus back in the field that had it.
     const active = document.activeElement;
-    const focusedId = active instanceof HTMLElement && host.contains(active) ? active.id : '';
+    const inHost = active instanceof HTMLElement && host.contains(active);
+    const focusedId = inHost ? active.id : '';
+    const focusedPart = inHost ? (active.getAttribute(PART) ?? '') : '';
     const first = chosen[0];
+    const whole = wholeGroup(sheet.designs, selection);
     if (chosen.length === 1 && first) host.replaceChildren(renderSingle(ctx, first));
     else if (chosen.length > 1)
       host.replaceChildren(
         renderMany(
           ctx,
           chosen.map((d) => d.id),
+          whole,
         ),
       );
     else host.replaceChildren(renderNone());
     if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
+    else if (focusedPart) {
+      // A control that is now disabled (minus at 1) cannot hold focus: the number takes it.
+      const part = host.querySelector<HTMLButtonElement>(`[${PART}="${focusedPart}"]`);
+      const target =
+        part && !part.disabled ? part : host.querySelector<HTMLElement>(`[${PART}="qty-input"]`);
+      target?.focus({ preventScroll: true });
+    }
   }
 
   return { render };

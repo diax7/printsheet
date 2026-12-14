@@ -15,6 +15,7 @@ import { openMenu } from '@/editor/menu';
 import { revealOffset, scrollWithoutRoom, sheetLift } from '@/editor/sheet-maths';
 import type { ActionBarDeps } from '@/editor/action-bar';
 import type { CanvasView } from '@/editor/canvas';
+import { groupDesigns, wholeGroup } from '@/model/groups';
 import { byId, el, isTyping } from '@/editor/dom';
 import type { Store } from '@/store/store';
 
@@ -79,8 +80,8 @@ function plannedMoves(sheets: Record<SheetName, BottomSheet>, stage: HTMLElement
 }
 
 /**
- * Multi-select on a phone (no Ctrl+click): a box on each row of the design list ticks that design
- * in or out, and Select all / Select none sits above the list. The boxes are drawn by the panel;
+ * Multi-select on a phone (no Ctrl+click): a box on each row of the design list ticks that row's
+ * copies in or out, and Select all / Select none sits above the list. The boxes are drawn by the panel;
  * their clicks are caught here, before the list's own handler would choose only that design.
  */
 function mountDesignChecks(store: Store, into: HTMLElement): { render(): void } {
@@ -98,23 +99,25 @@ function mountDesignChecks(store: Store, into: HTMLElement): { render(): void } 
     (event) => {
       const hit = (event.target as HTMLElement).closest('.design-check-hit');
       const box = hit?.querySelector<HTMLInputElement>('.design-check');
-      const id = hit?.closest<HTMLElement>('[data-id]')?.dataset['id'];
-      if (!box || !id) return;
-      // Never the list's own click, which would choose only this design.
+      const key = hit?.closest<HTMLElement>('[data-key]')?.dataset['key'];
+      if (!box || !key) return;
+      // Never the list's own click, which would choose only this row.
       event.stopPropagation();
       // A tap on the label around the box: the browser follows it with a click on the box.
       if (event.target !== box) return;
-      const current = store.get().selection.filter((s) => s !== id);
-      store.setSelection(box.checked ? [...current, id] : current);
-      // The list was drawn again; keep focus on this design's box.
-      list.querySelector<HTMLElement>(`[data-id="${id}"] .design-check`)?.focus();
+      // The box ticks every copy of the row in or out together.
+      const ids = groupDesigns(store.get().sheet.designs).find((g) => g.key === key)?.ids ?? [];
+      const current = store.get().selection.filter((s) => !ids.includes(s));
+      store.setSelection(box.checked ? [...current, ...ids] : current);
+      // The list was drawn again; keep focus on this row's box.
+      list.querySelector<HTMLElement>(`[data-key="${CSS.escape(key)}"] .design-check`)?.focus();
     },
     { capture: true },
   );
   list.addEventListener(
     'keydown',
     (event) => {
-      // Space ticks the box (its own click); the list's Enter and Space choose only one design.
+      // Space ticks the box (its own click), not the list's keys.
       const onBox = (event.target as HTMLElement).classList.contains('design-check');
       if (onBox && (event.key === ' ' || event.key === 'Enter')) event.stopPropagation();
     },
@@ -220,7 +223,11 @@ export function mountPhoneShell(deps: PhoneShellDeps): {
   const closeSheets = (): void => {
     for (const sheet of Object.values(sheets)) sheet.close();
   };
-  const sizeTitle = (): string => (store.get().selection.length > 1 ? 'Selected designs' : 'Size');
+  const sizeTitle = (): string => {
+    const { sheet, selection } = store.get();
+    if (selection.length < 2) return 'Size';
+    return wholeGroup(sheet.designs, selection)?.top.name ?? 'Selected designs';
+  };
 
   function toggleSheet(name: SheetName, opener: string): void {
     const sheet = sheets[name];

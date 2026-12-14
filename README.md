@@ -22,8 +22,11 @@ them).
   live while you resize. Type an exact width or height. The list shows every design with its size.
 - **Empty borders trimmed.** Transparent space around an image is cut off when you add it, so the
   size you see is the size of the ink.
-- **Organise quickly.** Drag, resize, rotate (snaps every 15°), flip, duplicate, add many copies at
-  once, lock, align and distribute.
+- **Quantity per design.** Each design has one row in the list with minus, the number and plus:
+  set 30 and 30 copies go into free space with the cutting gap. Tap the row to change the size of
+  every copy at once.
+- **Organise quickly.** Drag, resize, rotate (snaps every 15°), flip, duplicate, lock, align and
+  distribute.
 - **Arrange: the least film, found for you.** One click packs the designs (all of them, or the
   ones you selected) into the shortest sheet it can find. For about four seconds it tries
   hundreds of layouts, with different orders and quarter turns, and keeps the shortest; you see
@@ -71,7 +74,7 @@ them).
   a design, tap it first, then drag it; drag a corner to resize it or the round handle above it
   to turn it.
 - **Pinch** with two fingers to zoom in and out.
-- **Press and hold** a design for its menu (flip, layer order, copies).
+- **Press and hold** a design for its menu (flip, layer order, quantity).
 
 ## Export settings
 

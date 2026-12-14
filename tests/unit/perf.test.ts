@@ -3,7 +3,8 @@
  * logos holds about 400 designs, so that is the size these budgets are measured at.
  */
 import { describe, expect, it } from 'vitest';
-import { autoArrange, placeCopies, MAX_COPIES } from '@/model/arrange';
+import { autoArrange, placeCopies } from '@/model/arrange';
+import { MAX_QUANTITY } from '@/model/groups';
 import { findIssues } from '@/model/checks';
 import { smartArrange } from '@/model/smart-arrange';
 import { DEFAULT_SETTINGS, type Design, type ImageAsset, type Sheet } from '@/model/types';
@@ -122,7 +123,7 @@ describe('performance budgets (400 designs)', () => {
     expect(close.filter((i) => i.kind === 'too-close')).toEqual([]);
   });
 
-  it('adds copies up to the cap and no further', () => {
+  it('places the most copies one row can hold within budget', () => {
     let n = 0;
     const s: Sheet = {
       designs: [
@@ -144,9 +145,9 @@ describe('performance budgets (400 designs)', () => {
     };
     let result: ReturnType<typeof placeCopies> | undefined;
     const ms = time(() => {
-      result = placeCopies(s, 'd', MAX_COPIES + 50, () => `c${n++}`);
+      result = placeCopies(s, 'd', MAX_QUANTITY, () => `c${n++}`);
     });
-    expect(result?.newIds).toHaveLength(MAX_COPIES);
+    expect(result?.newIds).toHaveLength(MAX_QUANTITY);
     expect(ms).toBeLessThan(1500 * BUDGET_FACTOR);
   });
 });

@@ -4,6 +4,7 @@
  */
 import { expect, test, type Page } from '@playwright/test';
 import {
+  clickDesign,
   addImages,
   arrange,
   collectErrors,
@@ -36,9 +37,8 @@ async function ells(page: Page, count: number): Promise<void> {
   await page.click('[data-spacing="shape"]');
   await addImages(page, ['ell.png']);
   if (count > 1) {
-    await page.fill('#insp-copies', String(count - 1));
-    await page.getByRole('button', { name: 'Add copies' }).click();
-    await expect(page.locator('#design-count')).toHaveText(String(count));
+    await typeField(page, '#inspector [data-part="qty-input"]', String(count));
+    await expect.poll(async () => (await designs(page)).length).toBe(count);
   }
   await page.keyboard.press('Escape');
 }
@@ -108,9 +108,10 @@ test('Arrange nests real shapes into less film than rectangles need', async ({ p
   // The rectangles overlap; only the ink keeps the gap. Neither design was mirrored.
   expect(polygonDistance(corners(a!), corners(b!))).toBe(0);
   expect([a?.flipX, a?.flipY, b?.flipX, b?.flipY]).toEqual([false, false, false, false]);
-  // Measured between rectangles, the same layout is too close.
+  // Measured between rectangles, the same layout is too close: both copies, on their one row.
   await page.click('[data-spacing="box"]');
-  await expect(page.locator('.flag')).toHaveCount(2);
+  await expect(page.locator('.flag')).toHaveCount(1);
+  await expect(page.locator('.flag')).toHaveAttribute('title', /\(2 of 2 copies\)/);
   await page.click('[data-spacing="shape"]');
   await expect(page.locator('.flag')).toHaveCount(0);
 });
@@ -192,12 +193,11 @@ test('Arrange selection moves only the selected designs', async ({ page }) => {
   await ells(page, 4);
   await page.keyboard.press('Control+a');
   const all = await designs(page);
-  // Deselect the design at the top of the sheet (the last row: the list shows the front first)
-  // by Shift+clicking its row, then arrange the three below it.
-  await page
-    .locator('.design-item')
-    .last()
-    .click({ modifiers: ['Shift'] });
+  // Deselect the bottom design of the stack by Shift+clicking it on the sheet (its row would take
+  // out all four copies), then arrange the other three.
+  await page.keyboard.down('Shift');
+  await clickDesign(page, all[0] as (typeof all)[number]);
+  await page.keyboard.up('Shift');
   expect((await state(page)).selection).not.toContain(all[0]?.id);
   expect((await state(page)).selection).toHaveLength(3);
   const done = page.locator('.toast', { hasText: 'Arranged' });

@@ -470,7 +470,7 @@ test('every PC control has a path on the phone (the action inventory)', async ({
     'Send backward',
     'Bring to front',
     'Send to back',
-    'Add copies…',
+    'Quantity…',
   ])
     await reach(page, menu(name));
   await barButton(page, 'More').click();

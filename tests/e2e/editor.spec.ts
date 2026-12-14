@@ -4,6 +4,8 @@
 import { expect, test, type Page } from '@playwright/test';
 import {
   addImages,
+  arrange,
+  clickDesign,
   collectErrors,
   designs,
   openApp,
@@ -261,15 +263,14 @@ test('a locked design cannot be resized, flipped or deleted until unlocked', asy
   await expect(page.locator('#insp-width')).toBeEnabled();
 });
 
-test('adds copies that keep the cutting gap and lengthen the film', async ({ page }) => {
+test('a quantity of 30 keeps the cutting gap and shows one row', async ({ page }) => {
   await addImages(page, ['f-shape.png']);
-  await page.fill('#insp-copies', '29');
-  await page.getByRole('button', { name: 'Add copies' }).click();
+  await typeField(page, '#inspector [data-part="qty-input"]', '30');
   const all = await designs(page);
   expect(all).toHaveLength(30);
-  const s = await state(page);
-  expect(s.selection).toHaveLength(30);
-  await expect(page.locator('.design-item')).toHaveCount(30);
+  await expect(page.locator('.design-item')).toHaveCount(1);
+  await expect(page.locator('.design-item [data-part="qty-input"]')).toHaveValue('30');
+  await expect(page.locator('#film-counts')).toHaveText('1 design, 30 prints');
   await expect(page.locator('.flag')).toHaveCount(0);
 });
 
@@ -372,7 +373,8 @@ test('corners on screen match the model for plain, rotated and flipped designs',
   page,
 }) => {
   await addImages(page, ['f-shape.png']);
-  for (let i = 0; i < 5; i++) await page.keyboard.press('Control+d');
+  // Six copies in free spots, each then picked on the sheet (its row would pick all six).
+  await typeField(page, '.design-item [data-part="qty-input"]', '6');
   const ids = (await designs(page)).map((d) => d.id);
   // [angle, flip horizontally, flip vertically]
   const setups: Array<[number, boolean, boolean]> = [
@@ -384,10 +386,12 @@ test('corners on screen match the model for plain, rotated and flipped designs',
     [30, true, true],
   ];
   for (const [i, [angle, flipX, flipY]] of setups.entries()) {
-    await page
-      .locator('.design-item')
-      .nth(setups.length - 1 - i)
-      .click();
+    const copy = (await designs(page)).find((d) => d.id === ids[i]);
+    if (!copy) throw new Error('missing copy');
+    // Nothing selected first, so the floating action bar cannot cover the copy.
+    await page.keyboard.press('Escape');
+    await clickDesign(page, copy);
+    await expect.poll(async () => (await state(page)).selection).toEqual([copy.id]);
     await typeField(page, '#insp-angle', String(angle));
     if (flipX) await page.getByRole('button', { name: 'Flip horizontally' }).click();
     if (flipY) await page.getByRole('button', { name: 'Flip vertically' }).click();
@@ -434,14 +438,17 @@ test('About shows the version, the privacy promise and the source link', async (
 });
 
 test('selecting a design on the sheet shows its row in the design list', async ({ page }) => {
-  await addImages(page, ['f-shape.png', 'bordered.png']);
-  for (let i = 0; i < 3; i++) {
-    await page.keyboard.press('Control+a');
+  // Fifteen rows: each copy at its own width is a different print, so it has its own row.
+  await addImages(page, ['f-shape.png']);
+  for (let i = 1; i < 15; i++) {
     await page.keyboard.press('Control+d');
+    await typeField(page, '#insp-width', String(2 + i * 0.5));
   }
+  await arrange(page);
   await page.keyboard.press('Escape');
   const all = await designs(page);
-  expect(all).toHaveLength(16);
+  expect(all).toHaveLength(15);
+  await expect(page.locator('.design-item')).toHaveCount(15);
   // The bottom design of the stack is the last row, below the panel's visible part.
   const bottom = all[0] as (typeof all)[number];
   const row = page.locator(`.design-item[data-id="${bottom.id}"]`);
@@ -449,8 +456,8 @@ test('selecting a design on the sheet shows its row in the design list', async (
     .locator('#panel-left, .panel-left')
     .first()
     .evaluate((el) => (el.scrollTop = 0));
-  const point = await toClient(page, bottom.xMm, bottom.yMm);
-  await page.mouse.click(point.x, point.y);
+  await clickDesign(page, bottom);
   await expect.poll(async () => (await state(page)).selection).toEqual([bottom.id]);
+  await expect(row).toHaveClass(/selected/);
   await expect(row).toBeInViewport();
 });
