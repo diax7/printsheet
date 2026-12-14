@@ -18,6 +18,7 @@ import {
   type Sheet,
 } from '@/model/types';
 import { resultFrame } from '@/photo/frame';
+import { LOOKS, type HalftoneLook, type HalftoneSettings } from '@/photo/halftone';
 import {
   EDIT_TOOLS,
   MAX_EDIT_STEPS,
@@ -93,12 +94,37 @@ function oneOf<T extends string>(v: unknown, what: string, allowed: readonly T[]
   return v as T;
 }
 
+const HEX_COLOUR = /^#[0-9a-f]{6}$/;
+
+/** A design's halftone settings, every value inside the range the tool can set. */
+export function parseHalftone(v: unknown, at: string): HalftoneSettings {
+  if (!isRecord(v)) throw new InvalidSheetError(`${at} halftone is not settings`);
+  const shirt = v['shirt'];
+  if (typeof shirt !== 'string' || !HEX_COLOUR.test(shirt)) {
+    throw new InvalidSheetError(`${at} halftone shirt must be a colour like #000000`);
+  }
+  return {
+    look: oneOf(v['look'], `${at} halftone look`, Object.keys(LOOKS) as HalftoneLook[]),
+    mode: oneOf(v['mode'], `${at} halftone mode`, ['soft', 'whole'] as const),
+    shirt,
+    fadeReach: num(v['fadeReach'], `${at} halftone fade reach`, 10, 150),
+    lpi: num(v['lpi'], `${at} halftone lines per inch`, 15, 45),
+    angleDeg: num(v['angleDeg'], `${at} halftone angle`, 0, 90),
+    shape: oneOf(v['shape'], `${at} halftone dot shape`, ['round', 'ellipse', 'line'] as const),
+    minDotMm: num(v['minDotMm'], `${at} halftone smallest dot`, 0.2, 1.5),
+    minGapMm: num(v['minGapMm'], `${at} halftone smallest gap`, 0.1, 2),
+    level: num(v['level'], `${at} halftone level`, 0.5, 1),
+  };
+}
+
 function validateDesign(v: unknown, index: number, assetIds: ReadonlySet<string>): Design {
   const at = `design ${index + 1}`;
   if (!isRecord(v)) throw new InvalidSheetError(`${at} is not a design`);
   const assetId = text(v['assetId'], `${at} image`);
   if (!assetIds.has(assetId)) throw new InvalidSheetError(`${at} points at a missing image`);
+  const halftone = v['halftone'] === undefined ? undefined : parseHalftone(v['halftone'], at);
   return {
+    ...(halftone ? { halftone } : {}),
     id: text(v['id'], `${at} id`),
     assetId,
     name: text(v['name'], `${at} name`),

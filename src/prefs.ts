@@ -11,6 +11,7 @@ import {
   type Spacing,
 } from '@/model/types';
 import { BUILT_IN_PRINT_SIZES, parsePrintSizes, type PrintSize } from '@/model/print-sizes';
+import { DEFAULT_MIN_DOT_MM } from '@/photo/halftone';
 
 export type Background = 'transparent' | 'white' | 'black' | 'custom';
 
@@ -30,7 +31,12 @@ export interface Prefs {
   /** Ids of built-in print sizes the user hid. */
   hiddenPrintSizes: string[];
   exportOptions: Omit<ExportOptions, 'fileName'>;
+  /** The smallest halftone dot the user's printer holds, in mm: new halftones start from it. */
+  smallestDotMm: number;
 }
+
+/** The range a smallest dot can be set in, in mm. */
+export const MIN_DOT_RANGE = { min: 0.2, max: 1.5 } as const;
 
 const KEY = 'printsheet:prefs:v1';
 
@@ -52,6 +58,7 @@ export const DEFAULT_PREFS: Prefs = {
     splitOutput: 'zip',
     mirror: false,
   },
+  smallestDotMm: DEFAULT_MIN_DOT_MM,
 };
 
 function isPreset(v: unknown): v is Preset {
@@ -115,7 +122,13 @@ export function loadPrefs(): Prefs {
         : d.splitOutput,
       mirror: e['mirror'] === true,
     },
+    smallestDotMm: dotSize(r['smallestDotMm']),
   };
+}
+
+function dotSize(v: unknown): number {
+  const ok = typeof v === 'number' && v >= MIN_DOT_RANGE.min && v <= MIN_DOT_RANGE.max;
+  return ok ? v : DEFAULT_MIN_DOT_MM;
 }
 
 /** Save preferences; returns false when the browser refuses (private mode, storage full). */

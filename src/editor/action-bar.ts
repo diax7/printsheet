@@ -22,6 +22,7 @@ import { placeBar, type Rect } from '@/editor/bar-placement';
 import type { CanvasView } from '@/editor/canvas';
 import { wholeGroup } from '@/model/groups';
 import { openQuantityDialog } from '@/editor/quantity';
+import { openHalftoneDialog } from '@/editor/halftone-dialog';
 import { el, icon } from '@/editor/dom';
 import { closeMenu, isMenuOpenFrom, openMenu, SEPARATOR, type MenuEntry } from '@/editor/menu';
 import { canEditPhoto } from '@/photo/ui/screen';
@@ -218,8 +219,19 @@ export function moreEntries(deps: ActionBarDeps): MenuEntry[] {
   const chosen = selected(store);
   const d = chosen[0];
   const whole = wholeGroup(store.get().sheet.designs, store.get().selection);
+  const halftone: MenuEntry = {
+    label: 'Halftone…',
+    icon: 'halftone',
+    title: 'Print soft parts as dots',
+    run: () =>
+      openHalftoneDialog(
+        store,
+        chosen.map((x) => x.id),
+      ),
+  };
   if (chosen.length > 1)
     return [
+      halftone,
       ...(whole
         ? [
             {
@@ -254,6 +266,7 @@ export function moreEntries(deps: ActionBarDeps): MenuEntry[] {
     { label: 'Send to back', icon: 'back', run: () => order('bottom') },
     SEPARATOR,
     { label: 'Quantity…', icon: 'copies', run: () => openQuantityDialog(store, d.id) },
+    halftone,
     ...fixEntry(store, chosen),
   ];
 }

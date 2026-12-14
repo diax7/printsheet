@@ -43,6 +43,7 @@ const PATHS: Record<string, string> = {
   history: 'M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2',
   compare: 'M12 3v18M4 5h16v14H4z',
   check: 'M5 12.5l4.5 4.5L19 7.5',
+  halftone: 'M6 6h.01M12 6h.01M18 6h.01M9 12h.01M15 12h.01M6 18h.01M12 18h.01M18 18h.01',
 };
 
 /** An inline SVG icon (stroke style). Unknown names render nothing. */
@@ -226,4 +227,32 @@ export function revealInOwnBox(target: HTMLElement): void {
   const inner = target.getBoundingClientRect();
   if (inner.top < outer.top) box.scrollTop -= outer.top - inner.top;
   else if (inner.bottom > outer.bottom) box.scrollTop += inner.bottom - outer.bottom;
+}
+
+/** A row of buttons that act as radio buttons; `onChange` gets the value picked. */
+export function radioGroup<T extends string | number>(
+  name: string,
+  label: string,
+  options: Array<[T, string]>,
+  value: T,
+  onChange: (v: T) => void,
+): HTMLElement {
+  const group = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': label });
+  for (const [v, text] of options) {
+    const button = el('button', {
+      type: 'button',
+      role: 'radio',
+      'aria-checked': String(v === value),
+      'data-value': String(v),
+      'data-group': name,
+      text,
+    });
+    button.addEventListener('click', () => {
+      for (const b of group.querySelectorAll('button'))
+        b.setAttribute('aria-checked', String(b === button));
+      onChange(v);
+    });
+    group.append(button);
+  }
+  return group;
 }

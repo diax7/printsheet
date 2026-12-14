@@ -4,6 +4,7 @@
  * a Cancel button can simply stop the worker. Loaded as an inline classic worker (a module
  * worker failed to start from file:// in testing).
  */
+import { halftoneBlocker, halftoneDpi, screenDesign } from '@/export/halftone-pass';
 import { buildPdf, type PixelSource } from '@/export/pdf';
 import { createCmykConverter, type CmykConverter } from '@/export/cmyk';
 import { renderPng } from '@/export/png';
@@ -18,6 +19,8 @@ export interface ExportRequest {
   sheet: Sheet;
   assets: ImageAsset[];
   options: ExportOptions;
+  /** The most pixels one screened halftone bitmap may have on this device. */
+  halftoneAreaLimit: number;
 }
 
 /** A finished file: what to call it and its content. */
@@ -90,6 +93,7 @@ async function pdfOf(sheets: Sheet[], context: ExportContext, stage: string): Pr
   const { map, options, toCmyk } = context;
   const bytes = await buildPdf(sheets, map, options, {
     pixels,
+    screened: screenDesign,
     ...(toCmyk ? { toCmyk } : {}),
     onProgress: (done, total) => onProgress(done, total, stage),
   });
@@ -120,8 +124,11 @@ async function filePerPart(parts: ExportPart[], context: ExportContext): Promise
   return files;
 }
 
-async function run({ sheet, assets, options }: ExportRequest): Promise<ExportFile[]> {
-  const blocker = exportBlocker(sheet);
+async function run(request: ExportRequest): Promise<ExportFile[]> {
+  const { sheet, assets, options } = request;
+  const blocker =
+    exportBlocker(sheet) ??
+    halftoneBlocker(sheet.designs, halftoneDpi(options), request.halftoneAreaLimit);
   if (blocker) throw new Error(blocker);
   const { parts } = splitForExport(sheet);
   // Every design must reach a file. The blocker above already refuses designs on no sheet; this

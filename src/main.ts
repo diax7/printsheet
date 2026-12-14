@@ -811,6 +811,7 @@ Object.assign(window, {
   __printsheet: {
     state: () => store.get(),
     objectCorners: (id: string) => canvasView.objectCorners(id),
+    shownDots: (id: string) => canvasView.shownDots(id),
     zoom: () => canvasView.zoom(),
     /** Page coordinates of a sheet point in mm, so tests can drag with the real mouse. */
     toClient: (xMm: number, yMm: number) => {

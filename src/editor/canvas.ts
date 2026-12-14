@@ -38,6 +38,8 @@ import {
 } from '@/editor/canvas-geometry';
 import { mountGestureGuard } from '@/editor/gesture-guard';
 import { loadPreview, readyPreview } from '@/image/previews';
+import { toast } from '@/editor/dom';
+import { SheetDots } from '@/editor/sheet-dots';
 import type { Store } from '@/store/store';
 import type { Prefs } from '@/prefs';
 
@@ -51,6 +53,8 @@ const ACCENT = '#0086b3';
 
 interface DesignObject extends FabricImage {
   designId?: string;
+  /** The key of the halftone render shown, or undefined while it shows its plain preview. */
+  dotsKey?: string | undefined;
 }
 
 /** Space + drag panning: off, waiting for the mouse (grab cursor), or panning. */
@@ -87,6 +91,8 @@ export interface CanvasView {
   setPanMode(mode: PanMode): void;
   /** Called after every frame Fabric draws. */
   onRender(fn: () => void): void;
+  /** The halftone render a design shows, with its size in pixels, or null (for tests). */
+  shownDots(id: string): { key: string; width: number; height: number } | null;
   /** Called when a drag, scale or rotate starts (true) and when the mouse is let go (false). */
   onGesture(fn: (active: boolean) => void): void;
 }
@@ -181,6 +187,17 @@ export function mountCanvas(
   let gestureActive = false;
   const altDrag = mountAltDrag(canvas, store);
   const guard = mountGestureGuard(canvas, () => sync());
+  // A render that lands mid-drag waits for the drag to end: sync() would put the design back.
+  let dotsWaiting = false;
+  const dots = new SheetDots(
+    () => {
+      if (gestureActive) dotsWaiting = true;
+      else sync();
+    },
+    (name) =>
+      toast(`The dots of "${name}" could not be shown on screen. They will still print.`, 'error'),
+    () => [...objects.values()].flatMap((o) => (o.dotsKey ? [o.dotsKey] : [])),
+  );
 
   const scale = (): number => zoom * PX_PER_MM;
 
@@ -247,6 +264,27 @@ export function mountCanvas(
       hoverCursor: d.locked ? 'not-allowed' : 'move',
     });
     obj.setCoords();
+  }
+
+  /**
+   * Shows a halftoned design's dots once its render is ready (until then it keeps what it shows),
+   * and its plain preview again when the halftone is taken off.
+   */
+  function showDots(obj: DesignObject, d: Design): void {
+    const asset = store.get().assets.get(d.assetId);
+    let want = readyPreview(d.assetId)?.canvas;
+    let key: string | undefined;
+    if (d.halftone && asset) {
+      const render = dots.get(d, asset, scale() * (window.devicePixelRatio || 1));
+      if (!render) return;
+      want = render.canvas;
+      key = render.key;
+    }
+    // Nothing to swap in yet (the plain preview is still coming): keep what it shows, and the
+    // key that keeps that render from being dropped.
+    if (!want) return;
+    if (obj.getElement() !== want) obj.setElement(want);
+    obj.dotsKey = key;
   }
 
   function createObject(d: Design, element: HTMLCanvasElement): DesignObject {
@@ -350,9 +388,9 @@ export function mountCanvas(
           obj = createObject(d, preview ? preview.canvas : placeholder());
           objects.set(d.id, obj);
           canvas.add(obj);
-        } else {
-          applyDesign(obj, d);
         }
+        showDots(obj, d);
+        applyDesign(obj, d);
         if (canvas.getObjects().indexOf(obj) !== index) canvas.moveObjectTo(obj, index);
       });
 
@@ -478,6 +516,10 @@ export function mountCanvas(
     canvas.on(name, () => setGesture(true));
   canvas.on('mouse:up', () => {
     setGesture(false);
+    if (dotsWaiting) {
+      dotsWaiting = false;
+      queueMicrotask(() => sync());
+    }
     if (guides.length) {
       guides = [];
       canvas.requestRenderAll();
@@ -616,8 +658,20 @@ export function mountCanvas(
     scroller.scrollLeft = originX(sheet) + sceneX * s - ax;
     scroller.scrollTop = MARGIN_PX + sceneY * s - ay;
     updateViewport();
+    refreshDots();
     canvas.requestRenderAll();
     for (const fn of zoomListeners) fn(zoom);
+  }
+
+  /** After a zoom: halftoned designs ask for dots at the new screen resolution. */
+  function refreshDots(): void {
+    if (gestureActive) return;
+    for (const d of store.get().sheet.designs) {
+      const obj = objects.get(d.id);
+      if (!obj || (!d.halftone && !obj.dotsKey)) continue;
+      showDots(obj, d);
+      applyDesign(obj, d);
+    }
   }
 
   scroller.addEventListener('scroll', () => {
@@ -708,6 +762,12 @@ export function mountCanvas(
       canvas.setCursor(canvas.defaultCursor);
     },
     onRender: (fn) => renderListeners.push(fn),
+    shownDots: (id) => {
+      const obj = objects.get(id);
+      const element = obj?.getElement() as HTMLCanvasElement | undefined;
+      if (!obj?.dotsKey || !element) return null;
+      return { key: obj.dotsKey, width: element.width, height: element.height };
+    },
     onGesture: (fn) => gestureListeners.push(fn),
   };
 }

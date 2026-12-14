@@ -4,12 +4,14 @@
  * and nothing touches the sheet until Done, which is one step of the sheet's undo.
  */
 import { byId, confirmDialog, el, toast } from '@/editor/dom';
-import type { Design, ImageAsset } from '@/model/types';
+import { setHalftone } from '@/model/ops';
+import type { Design, ImageAsset, Sheet } from '@/model/types';
 import { openSession, type EditorWorker } from '@/photo/client';
 import { decodeTiled } from '@/photo/decode';
 import { finishEdit } from '@/photo/done';
 import { clearSession, loadSession, saveSession } from '@/photo/session';
 import { resultFrame, type Size } from '@/photo/frame';
+import type { HalftoneSettings } from '@/photo/halftone';
 import type { EditStep, StepResult } from '@/photo/types';
 import { renderHistory, stepLabel, type HistoryActions } from '@/photo/ui/history';
 import { buildLayout, type EditorLayout } from '@/photo/ui/layout';
@@ -17,9 +19,10 @@ import { createStage, type StageView } from '@/photo/ui/stage';
 import type { Tool, ToolContext, ToolPanel } from '@/photo/ui/tool';
 import { adjustTool } from '@/photo/ui/tools/adjust';
 import { cropTool } from '@/photo/ui/tools/crop';
+import { halftoneTool } from '@/photo/ui/tools/halftone';
 import type { Store } from '@/store/store';
 
-export const PHOTO_TOOLS: readonly Tool[] = [cropTool, adjustTool];
+export const PHOTO_TOOLS: readonly Tool[] = [cropTool, adjustTool, halftoneTool];
 
 const ZOOM_STEP = 1.25;
 const NOTICE_MS = 2000;
@@ -27,8 +30,8 @@ const NOTICE_MS = 2000;
 export interface PhotoEditorDeps {
   store: Store;
   designId: string;
-  /** A session saved before a reload: its steps and the tool that was open. */
-  resume?: { steps: EditStep[]; tool: string | null };
+  /** A session saved before a reload: its steps, its halftone and the tool that was open. */
+  resume?: { steps: EditStep[]; halftone: HalftoneSettings | null; tool: string | null };
 }
 
 /** Whether a design's image opens in the Photo Editor (vector designs do not, yet). */
@@ -56,6 +59,13 @@ const messageOf = (error: unknown): string =>
 
 const sameSteps = (a: readonly EditStep[], b: readonly EditStep[]): boolean =>
   JSON.stringify(a) === JSON.stringify(b);
+
+/** Same settings, whatever order their keys were written in. */
+function sameHalftone(a: HalftoneSettings | null, b: HalftoneSettings | null): boolean {
+  if (!a || !b) return a === b;
+  const keys = Object.keys(a) as Array<keyof HalftoneSettings>;
+  return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
+}
 
 /** "This image is on the sheet 4 times": change all of them, only this one, or go back. */
 function chooseCopies(total: number): Promise<'all' | 'one' | null> {
@@ -99,6 +109,7 @@ function chooseCopies(total: number): Promise<'all' | 'one' | null> {
 
 interface Entry {
   steps: EditStep[];
+  halftone: HalftoneSettings | null;
   label: string;
 }
 
@@ -117,6 +128,11 @@ class PhotoEditor {
   private readonly rootSize: Size;
   private readonly startSteps: EditStep[];
   private steps: EditStep[];
+  /** The design's halftone: settings beside the recipe, never part of it. */
+  private readonly startHalftone: HalftoneSettings | null;
+  private halftone: HalftoneSettings | null;
+  /** Printed millimetres per root-original pixel, so preview dots have the printed pitch. */
+  private readonly mmPerRootPx: number;
   private undoStack: Entry[] = [];
   private redoStack: Entry[] = [];
   private open: OpenTool | null = null;
@@ -138,9 +154,18 @@ class PhotoEditor {
     this.rootSize = { w: root.widthPx, h: root.heightPx };
     this.startSteps = asset.edit ? [...asset.edit.steps] : [];
     this.steps = this.startSteps;
-    if (resume && !sameSteps(resume.steps, this.startSteps)) {
-      this.undoStack.push({ steps: this.startSteps, label: 'Restored edit' });
+    this.startHalftone = design.halftone ?? null;
+    this.halftone = this.startHalftone;
+    // No step scales the image, so the design's own pixels are root pixels.
+    this.mmPerRootPx = design.widthMm / asset.widthPx;
+    if (resume && !this.isStart(resume.steps, resume.halftone)) {
+      this.undoStack.push({
+        steps: this.startSteps,
+        halftone: this.startHalftone,
+        label: 'Restored edit',
+      });
       this.steps = resume.steps;
+      this.halftone = resume.halftone;
     }
     this.ui = buildLayout(design.name, this.stage, PHOTO_TOOLS);
   }
@@ -165,8 +190,13 @@ class PhotoEditor {
     this.stage.setBusy(null);
     const tool = PHOTO_TOOLS.find((t) => t.id === this.resume?.tool);
     if (tool) this.openTool(tool, null);
-    else if (this.steps === this.startSteps) this.stage.show(first);
+    else if (this.steps === this.startSteps && !this.halftone) this.stage.show(first);
     else this.refresh();
+  }
+
+  /** Whether `steps` and `halftone` are what the editor opened with. */
+  private isStart(steps: readonly EditStep[], halftone: HalftoneSettings | null): boolean {
+    return sameSteps(steps, this.startSteps) && sameHalftone(halftone, this.startHalftone);
   }
 
   private wire(): void {
@@ -296,21 +326,30 @@ class PhotoEditor {
     }
   }
 
-  /** Replaces the recipe as one undoable change named `label`. */
-  private change(next: EditStep[], label: string): boolean {
+  /** Replaces the recipe (and the halftone) as one undoable change named `label`. */
+  private change(next: EditStep[], label: string, halftone = this.halftone): boolean {
     if (!this.valid(next)) return false;
-    this.undoStack.push({ steps: this.steps, label });
+    this.undoStack.push({ steps: this.steps, halftone: this.halftone, label });
     this.redoStack = [];
     this.steps = next;
+    this.halftone = halftone;
     this.shown = null;
     this.render();
     this.refresh();
     return true;
   }
 
+  /** Whether the open tool holds a change not applied yet. */
+  private pending(): boolean {
+    const panel = this.open?.panel;
+    if (!panel) return false;
+    if (panel.halftone) return !sameHalftone(panel.halftone(), this.halftone);
+    return panel.apply() !== null;
+  }
+
   private undo(): void {
     // Inside a tool, undo first drops what the tool has not applied yet.
-    if (this.open?.panel.apply()) {
+    if (this.open && this.pending()) {
       const label = this.open.tool.label;
       this.cancelTool();
       toast(`Undid: ${label}`, 'info', NOTICE_MS);
@@ -327,8 +366,9 @@ class PhotoEditor {
     const entry = from.pop();
     if (!entry) return;
     if (this.open) this.closeTool();
-    to.push({ steps: this.steps, label: entry.label });
+    to.push({ steps: this.steps, halftone: this.halftone, label: entry.label });
     this.steps = entry.steps;
+    this.halftone = entry.halftone;
     this.shown = null;
     this.render();
     this.refresh();
@@ -348,7 +388,10 @@ class PhotoEditor {
       list = pending ? [...this.before(), pending] : this.before();
       isBase = !pending;
     }
-    session.preview(list, draft ? 'draft' : 'rest').then(
+    // Dots show with the finished recipe and in Halftone; a pixel tool works on the plain photo.
+    const settings = this.shown === null ? this.shownHalftone() : null;
+    const dots = settings ? { settings, mmPerRootPx: this.mmPerRootPx } : undefined;
+    session.preview(list, draft ? 'draft' : 'rest', dots).then(
       (result) => {
         if (!result || this.closed) return;
         this.stage.show(result);
@@ -358,22 +401,30 @@ class PhotoEditor {
     );
   }
 
+  /** The halftone the photo shows: the Halftone tool's while it is open, none in other tools. */
+  private shownHalftone(): HalftoneSettings | null {
+    const panel = this.open?.panel;
+    if (!panel) return this.halftone;
+    return panel.halftone ? panel.halftone() : null;
+  }
+
   private render(): void {
     const { ui } = this;
-    renderHistory(ui.historyList, this.steps, this.shown, this.historyActions);
+    renderHistory(ui.historyList, this.steps, this.shown, this.historyActions, this.halftone);
     ui.undo.disabled = this.undoStack.length === 0;
     ui.redo.disabled = this.redoStack.length === 0;
     for (const [id, button] of ui.tools) {
       button.setAttribute('aria-pressed', String(this.open?.tool.id === id));
     }
     if (this.closed) return;
-    if (sameSteps(this.steps, this.startSteps)) {
+    if (this.isStart(this.steps, this.halftone)) {
       void clearSession();
     } else {
       saveSession({
         designId: this.design.id,
         assetId: this.asset.id,
         steps: this.steps,
+        halftone: this.halftone,
         tool: this.open?.tool.id ?? null,
       });
     }
@@ -403,6 +454,14 @@ class PhotoEditor {
       if (this.open) this.closeTool();
       this.change([], 'Back to original');
     },
+    editHalftone: () => {
+      if (this.open && !this.applyTool()) return;
+      this.openTool(halftoneTool, null);
+    },
+    removeHalftone: () => {
+      if (this.open && !this.applyTool()) return;
+      this.change(this.steps, 'Remove halftone', null);
+    },
   };
 
   /** Runs `then` on History step `index` after the open tool is applied (which may move it). */
@@ -430,6 +489,12 @@ class PhotoEditor {
       requestPreview: (draft) => this.refresh(draft),
       current: () => this.base,
       commit: (added, label) => this.commitFromTool(added, label),
+      halftone: this.halftone,
+      plain: () =>
+        this.session
+          ? this.session.still(before)
+          : Promise.reject(new Error('The photo is still opening.')),
+      showShirt: (hex) => this.showShirt(hex),
     };
     this.open = { tool, panel: tool.open(ctx), index };
     const { ui } = this;
@@ -440,6 +505,12 @@ class PhotoEditor {
     this.stage.setGestures({ pans: tool.pans, holdCompares: tool.pans });
     this.render();
     this.refresh();
+  }
+
+  /** The photo on a shirt of this colour; no background swatch is pressed then. */
+  private showShirt(hex: string): void {
+    this.stage.setBackground('shirt', hex);
+    for (const button of this.ui.backgrounds.values()) button.setAttribute('aria-pressed', 'false');
   }
 
   private closeTool(): void {
@@ -463,6 +534,7 @@ class PhotoEditor {
     const open = this.open;
     if (!open) return true;
     commitTyping(this.ui.toolBody);
+    if (open.panel.halftone) return this.applyHalftone(open.panel.halftone());
     const step = open.panel.apply();
     let next = this.steps;
     if (open.index !== null) {
@@ -475,6 +547,14 @@ class PhotoEditor {
     const label = open.index === null && step ? stepLabel(step) : `Edit ${open.tool.label}`;
     if (next === this.steps) this.refresh();
     else this.change(next, label);
+    return true;
+  }
+
+  /** Closes the Halftone tool, keeping its settings as one undoable change. */
+  private applyHalftone(next: HalftoneSettings | null): boolean {
+    this.closeTool();
+    if (sameHalftone(next, this.halftone)) this.refresh();
+    else this.change(this.steps, next ? 'Halftone' : 'Remove halftone', next);
     return true;
   }
 
@@ -493,8 +573,8 @@ class PhotoEditor {
   // Leaving
 
   private changeCount(): number {
-    const pending = this.open?.panel.apply() ? 1 : 0;
-    if (sameSteps(this.steps, this.startSteps)) return pending;
+    const pending = this.pending() ? 1 : 0;
+    if (this.isStart(this.steps, this.halftone)) return pending;
     return Math.max(1, this.undoStack.length + pending);
   }
 
@@ -527,31 +607,40 @@ class PhotoEditor {
     if (this.busy || !this.session) return;
     commitTyping(this.ui.root);
     if (this.open && !this.applyTool()) return;
-    if (sameSteps(this.steps, this.startSteps)) return this.destroy();
+    if (this.isStart(this.steps, this.halftone)) return this.destroy();
     const ids = await this.chosenDesigns();
     if (!ids) return;
-    // The recipe as it is now: nothing can change it while it is saved (the editor is inert).
-    const steps = this.steps;
+    // The edit as it is now: nothing can change it while it is saved (the editor is inert).
+    const { steps, halftone } = this;
     this.setBusy('Saving the edit…');
     try {
-      const finished = steps.length ? await this.session.finish(steps) : null;
-      const { sheet, assets } = this.store.get();
-      const out = await finishEdit({
-        sheet,
-        assets,
-        designIds: ids,
-        root: this.root,
-        steps,
-        finished,
-      });
-      if (out.asset) this.store.addAssets([out.asset]);
-      if (out.asset && out.mask) this.store.addMasks(new Map([[out.asset.id, out.mask]]));
-      this.store.commit(out.sheet, { selection: [this.design.id] });
+      let { sheet } = this.store.get();
+      if (!sameSteps(steps, this.startSteps)) sheet = await this.finishPixels(sheet, ids, steps);
+      // A halftone-only change keeps the image: Done is then a settings change, no new image.
+      if (!sameHalftone(halftone, this.startHalftone)) sheet = setHalftone(sheet, ids, halftone);
+      this.store.commit(sheet, { selection: [this.design.id] });
       this.destroy();
     } catch (error) {
       toast(messageOf(error), 'error');
       this.setBusy(null);
     }
+  }
+
+  /** The recipe at full size as a new image, and the sheet with `ids` moved onto it. */
+  private async finishPixels(sheet: Sheet, ids: string[], steps: EditStep[]): Promise<Sheet> {
+    if (!this.session) throw new Error('The photo is still opening.');
+    const finished = steps.length ? await this.session.finish(steps) : null;
+    const out = await finishEdit({
+      sheet,
+      assets: this.store.get().assets,
+      designIds: ids,
+      root: this.root,
+      steps,
+      finished,
+    });
+    if (out.asset) this.store.addAssets([out.asset]);
+    if (out.asset && out.mask) this.store.addMasks(new Map([[out.asset.id, out.mask]]));
+    return out.sheet;
   }
 
   private setBusy(text: string | null): void {

@@ -16,6 +16,7 @@ import {
   pushGraphicsState,
 } from 'pdf-lib';
 import { bleedTransparent } from '@/export/bleed';
+import { pdfScreenDpi, screenBox, screenKey, type Screened } from '@/export/halftone-pass';
 import type { CmykConverter } from '@/export/cmyk';
 import { encodeJpeg } from '@/export/jpeg';
 import { encodeJpegCmyk } from '@/export/jpeg-cmyk';
@@ -31,8 +32,13 @@ export type PixelSource = (
   height: number,
 ) => Promise<Uint8ClampedArray>;
 
+/** Draws a halftoned design into its sheet-aligned bitmap at `dpi` and screens it. */
+export type ScreenSource = (design: Design, asset: ImageAsset, dpi: number) => Promise<Screened>;
+
 export interface PdfDeps {
   pixels: PixelSource;
+  /** Needed only when a design has a halftone. */
+  screened?: ScreenSource;
   toCmyk?: CmykConverter;
   onProgress?: (done: number, total: number) => void;
 }
@@ -112,15 +118,26 @@ async function embedImage(
   opts: PdfOptions,
   deps: PdfDeps,
 ): Promise<PDFRef> {
-  const { width, height } = size;
-  const rgba = await deps.pixels(asset, width, height);
-  if (rgba.length !== width * height * 4) {
+  const rgba = await deps.pixels(asset, size.width, size.height);
+  if (rgba.length !== size.width * size.height * 4) {
     throw new Error(`Pixels for "${asset.name}" have the wrong size`);
   }
+  return embedPixels(doc, rgba, { ...size, transparent: asset.hasTransparency }, opts, deps);
+}
+
+/** Embeds RGBA pixels as one image, with a lossless soft mask when any pixel is not solid. */
+function embedPixels(
+  doc: PDFDocument,
+  rgba: Uint8ClampedArray,
+  size: { width: number; height: number; transparent: boolean },
+  opts: PdfOptions,
+  deps: PdfDeps,
+): PDFRef {
+  const { width, height, transparent } = size;
   const base = { Type: 'XObject', Subtype: 'Image', Width: width, Height: height };
   const dict: Record<string, unknown> = { ...base, BitsPerComponent: 8 };
   // The soft mask is always lossless, so the edge of every design stays exact.
-  if (asset.hasTransparency) {
+  if (transparent) {
     dict['SMask'] = losslessStream(doc, channels(rgba, 'alpha'), 1, {
       ...dict,
       ColorSpace: 'DeviceGray',
@@ -132,7 +149,7 @@ async function embedImage(
       return losslessStream(doc, deps.toCmyk(rgba), 4, { ...dict, ColorSpace: 'DeviceCMYK' });
     }
     // Same edge care as RGB: transparent pixels take the design's colour before JPEG coding.
-    if (asset.hasTransparency) bleedTransparent(rgba, width, height);
+    if (transparent) bleedTransparent(rgba, width, height);
     const jpeg = encodeJpegCmyk(deps.toCmyk(rgba), width, height);
     // Adobe CMYK JPEGs store inverted samples; this Decode array turns them back.
     const cmykDict = {
@@ -144,7 +161,7 @@ async function embedImage(
     return doc.context.register(doc.context.stream(jpeg, cmykDict as ImageDict));
   }
   if (opts.pdfCompression === 'compact') {
-    if (asset.hasTransparency) bleedTransparent(rgba, width, height);
+    if (transparent) bleedTransparent(rgba, width, height);
     const jpeg = encodeJpeg(rgba, width, height);
     const jpegDict = { ...dict, ColorSpace: 'DeviceRGB', Filter: 'DCTDecode' };
     return doc.context.register(doc.context.stream(jpeg, jpegDict as ImageDict));
@@ -157,10 +174,7 @@ async function embedImage(
  * axis points up, so y is flipped), rotate clockwise on the sheet, flip in the design's own
  * axes, scale to the printed size, and centre the unit square.
  */
-export function designMatrix(
-  d: Design,
-  pageHeightPt: number,
-): [number, number, number, number, number, number] {
+export function designMatrix(d: Design, pageHeightPt: number): Matrix {
   const rad = (-d.angleDeg * Math.PI) / 180;
   const cos = Math.cos(rad);
   const sin = Math.sin(rad);
@@ -175,19 +189,33 @@ export function designMatrix(
   return [a, b, c, dd, cx - 0.5 * a - 0.5 * c, cy - 0.5 * b - 0.5 * dd];
 }
 
+type Matrix = [number, number, number, number, number, number];
+
+/** The matrix for a screened bitmap: unturned, at its whole-pixel place on the sheet. */
+function screenedMatrix(box: Screened['box'], dpi: number, pageHeightPt: number): Matrix {
+  const pt = 72 / dpi;
+  return [
+    box.width * pt,
+    0,
+    0,
+    box.height * pt,
+    box.left * pt,
+    pageHeightPt - (box.top + box.height) * pt,
+  ];
+}
+
 function drawDesigns(
   page: PDFPage,
-  placed: ReadonlyArray<{ design: Design; name: PDFName }>,
+  placed: ReadonlyArray<{ matrix: Matrix; name: PDFName }>,
   opts: PdfOptions,
 ): void {
-  const { width, height } = page.getSize();
+  const { width } = page.getSize();
   const ops = [];
   if (opts.mirror) ops.push(pushGraphicsState(), concatTransformationMatrix(-1, 0, 0, 1, width, 0));
-  for (const { design, name } of placed) {
-    const [a, b, c, d, e, f] = designMatrix(design, height);
+  for (const { matrix, name } of placed) {
     ops.push(
       pushGraphicsState(),
-      concatTransformationMatrix(a, b, c, d, e, f),
+      concatTransformationMatrix(...matrix),
       drawObject(name),
       popGraphicsState(),
     );
@@ -196,16 +224,116 @@ function drawDesigns(
   page.pushOperators(...ops);
 }
 
+/** What the pages refer to: one image per asset, and one screened bitmap per halftoned design. */
+interface Embedded {
+  byAsset: Map<string, PDFRef>;
+  /** Screened bitmaps by `screenKey`: copies of one size, angle, flips and look share one. */
+  byScreen: Map<string, PDFRef>;
+}
+
+/**
+ * Embeds every image once, at the resolution its largest placement needs, and every halftoned
+ * design as its own screened bitmap at the screening DPI.
+ */
+async function embedAll(
+  doc: PDFDocument,
+  designs: readonly Design[],
+  assets: ReadonlyMap<string, ImageAsset>,
+  opts: PdfOptions,
+  deps: PdfDeps,
+): Promise<Embedded> {
+  const plain = new Map<string, Design[]>();
+  const dotted = new Map<string, Design>();
+  for (const d of designs) {
+    if (!assets.has(d.assetId)) throw new Error(`The image for "${d.name}" is missing`);
+    if (!d.halftone) plain.set(d.assetId, [...(plain.get(d.assetId) ?? []), d]);
+    else if (!dotted.has(screenKey(d))) dotted.set(screenKey(d), d);
+  }
+  const total = plain.size + dotted.size;
+  let done = 0;
+  const step = (): void => deps.onProgress?.(++done, total);
+  return {
+    byAsset: await embedPlain(doc, plain, assets, opts, deps, step),
+    byScreen: await embedDotted(doc, dotted, assets, opts, deps, step),
+  };
+}
+
+/** Each image once, at the resolution its largest placement needs. */
+async function embedPlain(
+  doc: PDFDocument,
+  plain: ReadonlyMap<string, Design[]>,
+  assets: ReadonlyMap<string, ImageAsset>,
+  opts: PdfOptions,
+  deps: PdfDeps,
+  step: () => void,
+): Promise<Map<string, PDFRef>> {
+  const out = new Map<string, PDFRef>();
+  for (const [assetId, placements] of plain) {
+    const asset = assets.get(assetId) as ImageAsset;
+    const size = embedSize(asset, placements, opts.pdfMaxDpi);
+    out.set(assetId, await embedImage(doc, asset, size, opts, deps));
+    step();
+  }
+  return out;
+}
+
+/** Each screened bitmap once, at exactly its size: copies that share a `screenKey` share it. */
+async function embedDotted(
+  doc: PDFDocument,
+  dotted: ReadonlyMap<string, Design>,
+  assets: ReadonlyMap<string, ImageAsset>,
+  opts: PdfOptions,
+  deps: PdfDeps,
+  step: () => void,
+): Promise<Map<string, PDFRef>> {
+  const out = new Map<string, PDFRef>();
+  const dpi = pdfScreenDpi(opts.pdfMaxDpi);
+  for (const [key, d] of dotted) {
+    if (!deps.screened) throw new Error('Halftone export needs the screening step');
+    const { box, rgba } = await deps.screened(d, assets.get(d.assetId) as ImageAsset, dpi);
+    const size = { width: box.width, height: box.height, transparent: true };
+    out.set(key, embedPixels(doc, rgba, size, opts, deps));
+    step();
+  }
+  return out;
+}
+
+/** Adds one page for the sheet and draws its designs, in stacking order. */
+function addSheetPage(doc: PDFDocument, sheet: Sheet, embedded: Embedded, opts: PdfOptions): void {
+  const lengthMm = Math.max(sheetLengthMm(sheet), contentLengthMm(sheet.designs));
+  const page = doc.addPage([mmToPt(sheet.settings.sheetWidthMm), mmToPt(lengthMm)]);
+  const { height } = page.getSize();
+  const dpi = pdfScreenDpi(opts.pdfMaxDpi);
+  // Keep the PDFName itself: its text form starts with "/", and drawObject would add another.
+  const names = new Map<PDFRef, PDFName>();
+  const nameFor = (ref: PDFRef): PDFName => {
+    const existing = names.get(ref);
+    if (existing) return existing;
+    const name = page.node.newXObject('Im', ref);
+    names.set(ref, name);
+    return name;
+  };
+  const placed = sheet.designs.map((d) => {
+    const dots = d.halftone ? embedded.byScreen.get(screenKey(d)) : undefined;
+    if (dots)
+      return { matrix: screenedMatrix(screenBox(d, dpi), dpi, height), name: nameFor(dots) };
+    const ref = embedded.byAsset.get(d.assetId) as PDFRef;
+    return { matrix: designMatrix(d, height), name: nameFor(ref) };
+  });
+  drawDesigns(page, placed, opts);
+}
+
 /**
  * The PDF: one page per sheet (one page for one long sheet), each exactly its sheet's size. Each
  * image is embedded once for the whole file, at the resolution its largest placement on any page
- * needs, and every page that uses it refers to that one copy.
+ * needs, and every page that uses it refers to that one copy. A halftoned design is embedded as
+ * its own screened bitmap, never resampled.
  *
  * Args:
  *   pages: The sheets, in page order (from `splitForExport` for a split job).
  *   assets: Every image the designs use.
  *   opts: Colour, compression, image limit, mirror and title.
- *   deps: Pixel reader, CMYK converter and progress callback.
+ *   deps: Pixel reader, screening step, CMYK converter and progress callback.
  */
 export async function buildPdf(
   pages: readonly Sheet[],
@@ -222,36 +350,13 @@ export async function buildPdf(
   doc.setCreator('PrintSheet');
   doc.setCreationDate(now);
   doc.setModificationDate(now);
-
-  const byAsset = new Map<string, Design[]>();
-  for (const d of pages.flatMap((p) => p.designs)) {
-    if (!assets.has(d.assetId)) throw new Error(`The image for "${d.name}" is missing`);
-    byAsset.set(d.assetId, [...(byAsset.get(d.assetId) ?? []), d]);
-  }
-  const refs = new Map<string, PDFRef>();
-  let done = 0;
-  for (const [assetId, placements] of byAsset) {
-    const asset = assets.get(assetId) as ImageAsset;
-    const size = embedSize(asset, placements, opts.pdfMaxDpi);
-    refs.set(assetId, await embedImage(doc, asset, size, opts, deps));
-    deps.onProgress?.(++done, byAsset.size);
-  }
-
-  for (const sheet of pages) {
-    const lengthMm = Math.max(sheetLengthMm(sheet), contentLengthMm(sheet.designs));
-    const page = doc.addPage([mmToPt(sheet.settings.sheetWidthMm), mmToPt(lengthMm)]);
-    // Keep the PDFName itself: its text form starts with "/", and drawObject would add another.
-    const names = new Map<string, PDFName>();
-    for (const d of sheet.designs) {
-      if (!names.has(d.assetId)) {
-        names.set(d.assetId, page.node.newXObject('Im', refs.get(d.assetId) as PDFRef));
-      }
-    }
-    drawDesigns(
-      page,
-      sheet.designs.map((design) => ({ design, name: names.get(design.assetId) as PDFName })),
-      opts,
-    );
-  }
+  const embedded = await embedAll(
+    doc,
+    pages.flatMap((p) => p.designs),
+    assets,
+    opts,
+    deps,
+  );
+  for (const sheet of pages) addSheetPage(doc, sheet, embedded, opts);
   return doc.save();
 }

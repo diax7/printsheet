@@ -4,12 +4,12 @@
  * request waits, and any older one resolves with null. Without a worker (it is missing or fails
  * to start) the same engine runs on the main thread behind the same calls.
  */
-import { PhotoEngine, type Finished, type PreviewQuality } from '@/photo/engine';
+import { PhotoEngine, type Finished, type PreviewDots, type PreviewQuality } from '@/photo/engine';
 import type { EditStep, Rgba, StepResult } from '@/photo/types';
 
 export type EngineRequest =
   | { type: 'load'; root: Rgba }
-  | { type: 'preview'; steps: EditStep[]; quality: PreviewQuality }
+  | { type: 'preview'; steps: EditStep[]; quality: PreviewQuality; dots?: PreviewDots }
   | { type: 'finish'; steps: EditStep[] };
 
 export type EngineReply =
@@ -18,7 +18,13 @@ export type EngineReply =
 
 export interface EditorWorker {
   /** The recipe on the small copy; null when a newer preview request replaced this one. */
-  preview(steps: readonly EditStep[], quality?: PreviewQuality): Promise<StepResult | null>;
+  preview(
+    steps: readonly EditStep[],
+    quality?: PreviewQuality,
+    dots?: PreviewDots,
+  ): Promise<StepResult | null>;
+  /** The recipe on the small copy, without dots, outside the latest-wins line (never null). */
+  still(steps: readonly EditStep[]): Promise<StepResult>;
   /** The recipe at full size, trimmed, masked and encoded as PNG, ready for the sheet. */
   finish(steps: readonly EditStep[]): Promise<Finished>;
   close(): void;
@@ -63,7 +69,7 @@ function mainThreadSend(): Send {
     }
     if (!engine) throw new Error('The editor lost its image. Close the editor and open it again.');
     return request.type === 'preview'
-      ? engine.preview(request.steps, request.quality)
+      ? engine.preview(request.steps, request.quality, request.dots)
       : engine.finish(request.steps);
   };
 }
@@ -82,6 +88,7 @@ async function startWorker(): Promise<Worker | null> {
 interface Pending {
   steps: EditStep[];
   quality: PreviewQuality;
+  dots: PreviewDots | undefined;
   resolve: (result: StepResult | null) => void;
   reject: (error: Error) => void;
 }
@@ -93,7 +100,8 @@ function previews(send: Send): EditorWorker['preview'] {
   let newest = 0;
   const run = (job: Pending, ticket: number): void => {
     busy = true;
-    send({ type: 'preview', steps: job.steps, quality: job.quality }, [])
+    const request: EngineRequest = { type: 'preview', steps: job.steps, quality: job.quality };
+    send(job.dots ? { ...request, dots: job.dots } : request, [])
       .then(
         (result) => job.resolve(ticket === newest ? (result as StepResult) : null),
         (error: unknown) =>
@@ -108,9 +116,9 @@ function previews(send: Send): EditorWorker['preview'] {
         if (next) run(next, newest);
       });
   };
-  return (steps, quality = 'rest') =>
+  return (steps, quality = 'rest', dots) =>
     new Promise((resolve, reject) => {
-      const job: Pending = { steps: [...steps], quality, resolve, reject };
+      const job: Pending = { steps: [...steps], quality, dots, resolve, reject };
       newest++;
       if (busy) {
         waiting?.resolve(null);
@@ -142,6 +150,8 @@ export async function openSession(root: Rgba): Promise<EditorWorker> {
   return {
     onMainThread: running === null,
     preview: previews(send),
+    still: (steps) =>
+      send({ type: 'preview', steps: [...steps], quality: 'rest' }, []) as Promise<StepResult>,
     finish: (steps) =>
       send({ type: 'finish', steps: [...steps] }, []) as ReturnType<EditorWorker['finish']>,
     close: () => running?.terminate(),

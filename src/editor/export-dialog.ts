@@ -11,11 +11,24 @@ import type { ExportOptions, Sheet } from '@/model/types';
 import { download, ExportCancelled, startExport, type RunningExport } from '@/export/client';
 import { defaultFileName, outputKind } from '@/export/output';
 import { pngBlocker, pngSize } from '@/export/png';
-import type { ExportFile } from '@/export/worker';
-import { byId, el, toast } from '@/editor/dom';
+import type { ExportFile, ExportRequest } from '@/export/worker';
+import { byId, el, radioGroup, toast } from '@/editor/dom';
 import { exportPreview, type ExportPreview } from '@/editor/export-preview';
 import type { Prefs } from '@/prefs';
 import { renderVectorsForExport } from '@/vector/export-render';
+import {
+  COMPUTER_SCREEN_AREA,
+  halftoneBlocker,
+  halftoneDpi,
+  PHONE_SCREEN_AREA,
+} from '@/export/halftone-pass';
+import {
+  placeStrip,
+  sheetWithStrip,
+  stripAsset,
+  STRIP_W_MM,
+  type StripPlacement,
+} from '@/export/test-strip';
 import { vectorExportDpi } from '@/vector/render-size';
 import type { AppState, Store } from '@/store/store';
 
@@ -36,10 +49,10 @@ function emptyText(empty: readonly number[]): string {
   return `. Sheets ${empty.slice(0, -1).join(', ')} and ${empty.at(-1)} are empty and are left out`;
 }
 
-/** One line describing what will be made. */
-function summaryText(state: AppState, opts: ExportOptions): string {
-  const { sheet, assets, masks } = state;
-  const count = sheet.designs.length;
+/** One line describing what will be made; `sheet` is the one exported (with any test strip). */
+function summaryText(state: AppState, opts: ExportOptions, sheet: Sheet): string {
+  const { assets, masks } = state;
+  const count = state.sheet.designs.length;
   const designs = `${count} design${count === 1 ? '' : 's'}`;
   const { parts, empty } = splitForExport(sheet);
   let text: string;
@@ -56,21 +69,49 @@ function summaryText(state: AppState, opts: ExportOptions): string {
     text += `, ${parts.length > 1 ? 'each up to ' : ''}${sizes[0]?.widthPx ?? 0} × ${tallest} px`;
   }
   text += emptyText(empty);
-  const warned = [...findIssues(sheet, assets, masks).values()].filter((l) =>
+  const warned = [...findIssues(state.sheet, assets, masks).values()].filter((l) =>
     l.some((i) => i.kind !== 'ok-dpi'),
   ).length;
   return text + (warned ? `. ${warned} with warnings.` : '.');
 }
 
+/** Phones (a coarse pointer) get the lower limit for one screened halftone bitmap. */
+function halftoneAreaLimit(): number {
+  return window.matchMedia('(pointer: coarse)').matches ? PHONE_SCREEN_AREA : COMPUTER_SCREEN_AREA;
+}
+
 /** Why the export cannot run with these choices, or null. */
 function blockerFor(sheet: Sheet, opts: ExportOptions): string | null {
-  const blocker = exportBlocker(sheet);
+  const blocker =
+    exportBlocker(sheet) ?? halftoneBlocker(sheet.designs, halftoneDpi(opts), halftoneAreaLimit());
   if (blocker || opts.format !== 'png') return blocker;
   for (const part of splitForExport(sheet).parts) {
     const png = pngBlocker(part.sheet, opts.pngDpi);
     if (png) return png;
   }
   return null;
+}
+
+/** What the test strip does to the sheet, or null when it fits in free space. */
+function stripNote(strip: StripPlacement): string | null {
+  if (strip.addsSheet) return 'The test strip adds a sheet.';
+  if (strip.longerMm > 0)
+    return `The test strip makes the sheet ${formatCm(strip.longerMm)} cm longer.`;
+  return null;
+}
+
+/** Why the strip has no place: the sheet is too narrow, or every sheet is full. */
+function stripMissing(sheet: Sheet): string {
+  return sheet.settings.sheetWidthMm < STRIP_W_MM
+    ? `The sheet is narrower than the test strip (${formatCm(STRIP_W_MM)} cm). Turn it off to export.`
+    : 'There is no room left for the test strip. Turn it off to export.';
+}
+
+/** The "Add a test strip" switch, off each time the dialog opens. */
+function stripRow(onChange: (on: boolean) => void): OptionRow {
+  const box = el('input', { type: 'checkbox', id: 'export-strip' });
+  box.addEventListener('change', () => onChange(box.checked));
+  return optionRow('Test strip', el('label', { class: 'checkbox' }, box, 'Add a test strip'));
 }
 
 /** Advice for the current choices. */
@@ -95,33 +136,6 @@ function notesText(sheet: Sheet, opts: ExportOptions, hasVectors: boolean): stri
       : 'Many DTF shops prefer PNG; ask yours which they want.',
   );
   return notes.join(' ');
-}
-
-function radioGroup<T extends string | number>(
-  name: string,
-  label: string,
-  options: Array<[T, string]>,
-  value: T,
-  onChange: (v: T) => void,
-): HTMLElement {
-  const group = el('div', { class: 'segmented', role: 'radiogroup', 'aria-label': label });
-  for (const [v, text] of options) {
-    const button = el('button', {
-      type: 'button',
-      role: 'radio',
-      'aria-checked': String(v === value),
-      'data-value': String(v),
-      'data-group': name,
-      text,
-    });
-    button.addEventListener('click', () => {
-      for (const b of group.querySelectorAll('button'))
-        b.setAttribute('aria-checked', String(b === button));
-      onChange(v);
-    });
-    group.append(button);
-  }
-  return group;
 }
 
 interface OptionRow {
@@ -315,6 +329,115 @@ function deliver(files: ExportFile[], ui: DialogParts): void {
   ui.cancelButton.textContent = 'Done';
 }
 
+/** The dialog's own elements, before they are laid out. */
+function dialogElements(name: string) {
+  return {
+    summary: el('p', { class: 'summary-line' }),
+    blockNotice: el('p', { class: 'notice danger', role: 'alert' }),
+    infoNotice: el('p', { class: 'notice' }),
+    progress: el('progress', { max: '1', value: '0', hidden: true }),
+    progressText: el('p', { class: 'hint', hidden: true }),
+    fileName: el('input', {
+      type: 'text',
+      id: 'export-name',
+      value: name,
+      'aria-label': 'File name',
+    }),
+    extension: el('span', { class: 'hint' }),
+    exportButton: el('button', {
+      class: 'btn btn-primary',
+      type: 'button',
+      id: 'export-go',
+      text: 'Export',
+    }),
+    cancelButton: el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' }),
+  };
+}
+
+/** The dialog's body: title, summary, notices, the option rows and the progress. */
+function dialogBody(e: ReturnType<typeof dialogElements>, rows: OptionRow[]): HTMLElement {
+  return el(
+    'div',
+    { class: 'dialog-body' },
+    el('h2', { id: 'export-title', text: 'Export for printing' }),
+    el('p', { class: 'lead', text: 'Files at the exact print size, ready for the print shop.' }),
+    e.summary,
+    e.blockNotice,
+    el('div', { class: 'option-grid' }, ...rows.flatMap((r) => [r.label, r.control])),
+    e.infoNotice,
+    e.progress,
+    e.progressText,
+  );
+}
+
+/**
+ * Cancel and Escape stop the export in progress, or close the dialog when none runs. Listeners
+ * on the shared dialog element are removed when it closes, so they never pile up.
+ */
+function wireCancel(
+  dialog: HTMLDialogElement,
+  cancelButton: HTMLButtonElement,
+  running: () => { cancel(): void } | null,
+): void {
+  const listeners = new AbortController();
+  dialog.addEventListener('close', () => listeners.abort(), { once: true });
+  dialog.addEventListener(
+    'cancel',
+    (event) => {
+      const now = running();
+      if (now) {
+        event.preventDefault();
+        now.cancel();
+      }
+    },
+    { signal: listeners.signal },
+  );
+  cancelButton.addEventListener('click', () => {
+    const now = running();
+    if (now) now.cancel();
+    else dialog.close();
+  });
+}
+
+/** The file name's ending, shown beside the name field. */
+function extensionText(opts: ExportOptions, parts: number): string {
+  const kind = outputKind(opts, parts);
+  if (kind === 'zip') return '.zip';
+  return kind === 'files' ? `-sheet-1-of-${parts}.${opts.format}` : `.${opts.format}`;
+}
+
+/**
+ * What the export worker gets: the sheet as it is now, its vectors drawn at the export DPI,
+ * and the test strip (placed and drawn at the DPI the export screens at, so its dots reach the
+ * file unresampled) when it is on.
+ */
+async function exportRequest(
+  current: AppState,
+  opts: ExportOptions,
+  addStrip: boolean,
+  drawing: { signal: AbortSignal; onProgress: (done: number, total: number) => void },
+): Promise<ExportRequest> {
+  const used = [...current.assets.values()].filter((a) =>
+    current.sheet.designs.some((d) => d.assetId === a.id),
+  );
+  const drawn = await renderVectorsForExport(
+    current.sheet.designs,
+    used,
+    vectorExportDpi(opts),
+    drawing.signal,
+    drawing.onProgress,
+  );
+  for (const note of drawn.notes) toast(note, 'error');
+  const place = addStrip ? placeStrip(current.sheet, halftoneDpi(opts)) : null;
+  const stripAssets = place ? [await stripAsset(halftoneDpi(opts))] : [];
+  return {
+    sheet: place ? sheetWithStrip(current.sheet, place) : current.sheet,
+    assets: [...drawn.assets, ...stripAssets],
+    options: { ...opts },
+    halftoneAreaLimit: halftoneAreaLimit(),
+  };
+}
+
 export function openExportDialog(
   store: Store,
   getPrefs: () => Prefs,
@@ -327,82 +450,44 @@ export function openExportDialog(
     ...getPrefs().exportOptions,
     fileName: defaultFileName(sheet, new Date()),
   };
-  const parts = splitForExport(sheet).parts.length;
+  let parts = splitForExport(sheet).parts.length;
+  // The strip's place for the notes, worked out once: the sheet cannot change while the dialog is
+  // open, and a change of DPI moves it by under a pixel (the export works it out again).
+  const strip = placeStrip(sheet, halftoneDpi(opts));
+  let addStrip = false;
+  const exported = (): Sheet => (addStrip && strip ? sheetWithStrip(sheet, strip) : sheet);
   const hasVectors = sheet.designs.some((d) => opened.assets.get(d.assetId)?.vector);
   // The export in progress (drawing vectors, then the export worker), or null.
   let running: { cancel(): void } | null = null;
-
-  const summary = el('p', { class: 'summary-line' });
-  const blockNotice = el('p', { class: 'notice danger', role: 'alert' });
-  const infoNotice = el('p', { class: 'notice' });
-  const progress = el('progress', { max: '1', value: '0', hidden: true });
-  const progressText = el('p', { class: 'hint', hidden: true });
-  const fileName = el('input', {
-    type: 'text',
-    id: 'export-name',
-    value: opts.fileName,
-    'aria-label': 'File name',
-  });
-  const extension = el('span', { class: 'hint' });
-  const exportButton = el('button', {
-    class: 'btn btn-primary',
-    type: 'button',
-    id: 'export-go',
-    text: 'Export',
-  });
-  const cancelButton = el('button', { class: 'btn btn-outline', type: 'button', text: 'Cancel' });
+  const view = dialogElements(opts.fileName);
+  const { summary, blockNotice, infoNotice, progress, progressText, fileName, extension } = view;
+  const { exportButton, cancelButton } = view;
 
   const refresh = (): void => {
-    summary.textContent = summaryText(opened, opts);
-    const blocker = blockerFor(sheet, opts);
+    const out = exported();
+    parts = splitForExport(out).parts.length;
+    context.parts = parts;
+    summary.textContent = summaryText(opened, opts, out);
+    const blocker = addStrip && !strip ? stripMissing(sheet) : blockerFor(out, opts);
     blockNotice.textContent = blocker ?? '';
     blockNotice.hidden = !blocker;
     exportButton.disabled = blocker !== null || running !== null;
-    infoNotice.textContent = notesText(sheet, opts, hasVectors);
-    const kind = outputKind(opts, parts);
-    extension.textContent =
-      kind === 'zip'
-        ? '.zip'
-        : kind === 'files'
-          ? `-sheet-1-of-${parts}.${opts.format}`
-          : `.${opts.format}`;
+    const note = addStrip && strip ? stripNote(strip) : null;
+    infoNotice.textContent = [note, notesText(sheet, opts, hasVectors)].filter(Boolean).join(' ');
+    extension.textContent = extensionText(opts, parts);
     options.byFormat();
   };
-  const options = buildOptions(opts, refresh, { parts, preview: exportPreview(sheet) });
+  const context = { parts, preview: exportPreview(sheet) };
+  const options = buildOptions(opts, refresh, context);
   const fileRow = optionRow('File name', el('div', { class: 'row' }, fileName, extension));
-  const body = el(
-    'div',
-    { class: 'dialog-body' },
-    el('h2', { id: 'export-title', text: 'Export for printing' }),
-    el('p', { class: 'lead', text: 'Files at the exact print size, ready for the print shop.' }),
-    summary,
-    blockNotice,
-    el(
-      'div',
-      { class: 'option-grid' },
-      ...[...options.rows, fileRow].flatMap((r) => [r.label, r.control]),
-    ),
-    infoNotice,
-    progress,
-    progressText,
-  );
+  const testStrip = stripRow((on) => {
+    addStrip = on;
+    refresh();
+  });
+  const body = dialogBody(view, [...options.rows, testStrip, fileRow]);
   dialog.replaceChildren(body, el('div', { class: 'dialog-actions' }, cancelButton, exportButton));
   const ui: DialogParts = { dialog, progress, progressText, body, exportButton, cancelButton };
-
-  // Listeners on the shared dialog element are removed when it closes, so they never pile up.
-  const listeners = new AbortController();
-  dialog.addEventListener('close', () => listeners.abort(), { once: true });
-  dialog.addEventListener(
-    'cancel',
-    (event) => {
-      if (running) {
-        event.preventDefault();
-        running.cancel();
-      }
-    },
-    { signal: listeners.signal },
-  );
-  cancelButton.addEventListener('click', () => (running ? running.cancel() : dialog.close()));
+  wireCancel(dialog, cancelButton, () => running);
 
   exportButton.addEventListener('click', async () => {
     opts.fileName = safeFileName(fileName.value);
@@ -412,10 +497,6 @@ export function openExportDialog(
     progressText.hidden = false;
     progress.removeAttribute('value');
     progressText.textContent = 'Preparing…';
-    const current = store.get();
-    const used = [...current.assets.values()].filter((a) =>
-      current.sheet.designs.some((d) => d.assetId === a.id),
-    );
     const showProgress = (done: number, total: number, stage: string): void => {
       progress.max = total;
       progress.value = done;
@@ -433,18 +514,11 @@ export function openExportDialog(
     refresh();
     cancelButton.textContent = 'Stop export';
     try {
-      const drawn = await renderVectorsForExport(
-        current.sheet.designs,
-        used,
-        vectorExportDpi(opts),
-        drawing.signal,
-        (done, total) => showProgress(done, total, 'Drawing vectors'),
-      );
-      for (const note of drawn.notes) toast(note, 'error');
-      worker = startExport(
-        { sheet: current.sheet, assets: drawn.assets, options: { ...opts } },
-        showProgress,
-      );
+      const request = await exportRequest(store.get(), opts, addStrip, {
+        signal: drawing.signal,
+        onProgress: (done, total) => showProgress(done, total, 'Drawing vectors'),
+      });
+      worker = startExport(request, showProgress);
       if (drawing.signal.aborted) worker.cancel();
       deliver(await worker.result, ui);
     } catch (error) {

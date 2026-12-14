@@ -4,6 +4,8 @@
  * "Back to original" removes them all. Each change is one undoable step of the editor.
  */
 import { el } from '@/editor/dom';
+import type { HalftoneSettings } from '@/photo/halftone';
+import { LOOK_NAMES } from '@/photo/shirts';
 import type { EditStep } from '@/photo/types';
 
 export interface HistoryActions {
@@ -12,6 +14,8 @@ export interface HistoryActions {
   edit(index: number): void;
   remove(index: number): void;
   backToOriginal(): void;
+  editHalftone(): void;
+  removeHalftone(): void;
 }
 
 export function stepLabel(step: EditStep): string {
@@ -55,12 +59,28 @@ function small(text: string, label: string, run: () => void): HTMLButtonElement 
   return b;
 }
 
-/** Fills `list` with the steps; `shown` is the step count being previewed, if any. */
+/** The halftone on top of every step: it is the design's, so it has no place in the order. */
+function halftoneRow(halftone: HalftoneSettings, actions: HistoryActions): HTMLElement {
+  const label = `Halftone: ${LOOK_NAMES[halftone.look]}`;
+  return el(
+    'li',
+    { class: 'pe-step pe-step-halftone' },
+    el('span', { class: 'pe-step-name', text: label }),
+    small('Edit', 'Edit halftone', () => actions.editHalftone()),
+    small('Remove', 'Remove halftone', () => actions.removeHalftone()),
+  );
+}
+
+/**
+ * Fills `list` with the steps, and the halftone above them; `shown` is the step count being
+ * previewed, if any.
+ */
 export function renderHistory(
   list: HTMLElement,
   steps: readonly EditStep[],
   shown: number | null,
   actions: HistoryActions,
+  halftone: HalftoneSettings | null = null,
 ): void {
   const rows = steps
     .map((step, index) => {
@@ -81,5 +101,6 @@ export function renderHistory(
     disabled: steps.length === 0,
   });
   back.addEventListener('click', () => actions.backToOriginal());
-  list.replaceChildren(...rows, row('Original', 0, shown, actions, back));
+  const top = halftone ? [halftoneRow(halftone, actions)] : [];
+  list.replaceChildren(...top, ...rows, row('Original', 0, shown, actions, back));
 }

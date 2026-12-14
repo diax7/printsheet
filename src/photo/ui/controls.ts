@@ -19,6 +19,8 @@ export interface SliderOptions {
   value: number;
   /** The value a double tap goes back to. */
   reset: number;
+  /** Decimal places the value keeps (0 by default: whole numbers). */
+  decimals?: number;
   /** `moving` is true while the thumb is being dragged. */
   onInput(moving: boolean): void;
 }
@@ -27,12 +29,15 @@ const DOUBLE_TAP_MS = 300;
 
 export function slider(options: SliderOptions): Slider {
   const { id, label, min, max, reset } = options;
+  const decimals = options.decimals ?? 0;
+  const unit = 10 ** decimals;
+  const step = 1 / unit;
   const range = el('input', {
     type: 'range',
     id,
     min,
     max,
-    step: 1,
+    step,
     value: options.value,
     class: 'pe-range',
   });
@@ -40,13 +45,13 @@ export function slider(options: SliderOptions): Slider {
     type: 'number',
     min,
     max,
-    step: 1,
+    step,
     value: options.value,
-    inputmode: 'numeric',
+    inputmode: decimals ? 'decimal' : 'numeric',
     class: 'pe-number',
     'aria-label': `${label} value`,
   });
-  const clamp = (v: number): number => Math.min(max, Math.max(min, Math.round(v)));
+  const clamp = (v: number): number => Math.min(max, Math.max(min, Math.round(v * unit) / unit));
   const set = (v: number): void => {
     range.value = String(clamp(v));
     number.value = String(clamp(v));

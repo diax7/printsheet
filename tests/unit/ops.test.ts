@@ -7,8 +7,10 @@ import {
   resizeKeepingCorner,
   reorder,
   rotateBy,
+  setHalftone,
   updateDesign,
 } from '@/model/ops';
+import { lookSettings } from '@/photo/halftone';
 import { align, distribute } from '@/model/align';
 import { footprint, polygonDistance, corners } from '@/model/geometry';
 import { DEFAULT_SETTINGS, type Design, type Sheet } from '@/model/types';
@@ -101,6 +103,26 @@ describe('ops', () => {
   it('does not move or rotate a locked design', () => {
     const s = rotateBy(sheet([design('d1', { locked: true })]), ['d1'], 90);
     expect(s.designs[0]?.angleDeg).toBe(0);
+  });
+});
+
+describe('setHalftone', () => {
+  const clean = lookSettings('clean-fades', '#141414', 0.45);
+
+  it('applies one look to the chosen designs in one new sheet, leaving the rest', () => {
+    const before = sheet([design('a'), design('b'), design('c'), design('d')]);
+    const after = setHalftone(before, ['a', 'b', 'c'], clean);
+    expect(after.designs.map((d) => d.halftone ?? null)).toEqual([clean, clean, clean, null]);
+    expect(before.designs.every((d) => d.halftone === undefined)).toBe(true);
+    expect(after.designs[3]).toBe(before.designs[3]);
+  });
+
+  it('removing takes the key away, so the design is exactly as before', () => {
+    const plain = design('a');
+    const dotted = setHalftone(sheet([plain]), ['a'], clean);
+    const back = setHalftone(dotted, ['a'], null);
+    expect(back.designs[0]).toEqual(plain);
+    expect(back.designs[0]).not.toHaveProperty('halftone');
   });
 });
 

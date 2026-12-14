@@ -18,7 +18,7 @@ async function handle(
   }
   if (!engine) throw new Error('The editor lost its image. Close the editor and open it again.');
   if (request.type === 'preview') {
-    const result = engine.preview(request.steps, request.quality);
+    const result = engine.preview(request.steps, request.quality, request.dots);
     return { result, transfer: [result.image.data.buffer] };
   }
   const result = await engine.finish(request.steps);

@@ -334,10 +334,33 @@ for (const size of [
       expect((await edits(page))[all[0] ?? '']?.steps).toHaveLength(1);
     });
 
+    test('a halftone-only Done on all copies sets the look on each, in one undo, same image', async ({
+      page,
+    }) => {
+      await openApp(page);
+      await openEditor(page, 'glow.png');
+      await page.locator('.pe-top .icon-btn[aria-label^="Close"]').click();
+      await page.keyboard.press('Control+d');
+      await expect.poll(async () => (await designs(page)).length).toBe(2);
+      const before = await designs(page);
+      await reopen(page);
+      await page.locator('.pe-tool-btn[data-tool="halftone"]').click();
+      await page.locator('.pe-look[data-look="vintage"]').click();
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await page.locator('#confirm-dialog button', { hasText: 'Change all 2' }).click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = await designs(page);
+      expect(after.map((d) => d.assetId)).toEqual(before.map((d) => d.assetId));
+      expect(after.map((d) => d.halftone?.look)).toEqual(['vintage', 'vintage']);
+      await page.keyboard.press('Control+z');
+      expect((await designs(page)).map((d) => d.halftone)).toEqual([undefined, undefined]);
+    });
+
     test('no sideways overflow', async ({ page }) => {
       await openApp(page);
       await openEditor(page);
-      for (const tool of ['crop', 'adjust']) {
+      for (const tool of ['crop', 'adjust', 'halftone']) {
         await page.locator(`.pe-tool-btn[data-tool="${tool}"]`).click();
         const overflow = await page.evaluate(() => {
           const pe = document.querySelector('.pe');
@@ -346,6 +369,138 @@ for (const size of [
         expect(overflow).toBe(0);
         await page.locator('.pe-apply').click();
       }
+    });
+
+    test('look thumbnails render from the image and Clean fades is chosen on open', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'glow.png');
+      await page.locator('.pe-tool-btn[data-tool="halftone"]').click();
+      await expect(page.locator('.pe-look[data-look="clean-fades"]')).toHaveAttribute(
+        'aria-checked',
+        'true',
+      );
+      await expect(page.locator('.pe-look')).toHaveCount(5);
+      // Every thumbnail is drawn from the photo; the screened ones hold only solid or clear ink.
+      await expect
+        .poll(() =>
+          page.evaluate(() =>
+            [...document.querySelectorAll<HTMLCanvasElement>('.pe-look-thumb')].map((c) => {
+              const data = c.getContext('2d')?.getImageData(0, 0, c.width, c.height).data ?? [];
+              let inked = 0;
+              let soft = 0;
+              for (let i = 3; i < data.length; i += 4) {
+                inked += data[i] ? 1 : 0;
+                soft += data[i] && data[i] !== 255 ? 1 : 0;
+              }
+              return { look: c.closest<HTMLElement>('.pe-look')?.dataset['look'], inked, soft };
+            }),
+          ),
+        )
+        .toEqual([
+          expect.objectContaining({ look: 'none' }),
+          { look: 'clean-fades', inked: expect.any(Number), soft: 0 },
+          { look: 'soft-feel', inked: expect.any(Number), soft: 0 },
+          { look: 'vintage', inked: expect.any(Number), soft: 0 },
+          { look: 'fine-detail', inked: expect.any(Number), soft: 0 },
+        ]);
+      const counts = await page.$$eval('.pe-look-thumb', (all) =>
+        all.map((c) => (c as HTMLCanvasElement).width * (c as HTMLCanvasElement).height),
+      );
+      expect(Math.min(...counts)).toBeGreaterThan(1000);
+      await page.locator('.pe-look[data-look="fine-detail"]').click();
+      await expect(page.locator('.pe-halftone .hint')).toHaveText('Print the test strip first.');
+      await page.locator('.pe-look[data-look="vintage"]').click();
+      await expect(page.locator('.pe-halftone .hint')).toBeHidden();
+      await shot(page, `${size.name}-halftone`);
+      expect(errors).toEqual([]);
+    });
+
+    test('Halftone, Apply, Done sets the look in one undo, keeps the image, survives a reload', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'glow.png');
+      const before = (await designs(page))[0];
+      await page.locator('.pe-tool-btn[data-tool="halftone"]').click();
+      await page.locator('.pe-look[data-look="vintage"]').click();
+      await page.locator('.shirt-chip[data-shirt="#1f2a44"]').click();
+      await page.locator('.pe-apply').click();
+      await expect(page.locator('.pe-step-halftone')).toHaveText(/Halftone: Vintage/);
+      // The session is saved half a second after the last change.
+      await page.waitForTimeout(800);
+      await page.reload();
+      await page.waitForSelector('body[data-ready="true"]');
+      await page
+        .locator('.toast', { hasText: 'Continue editing "glow"?' })
+        .getByRole('button', { name: 'Continue' })
+        .click();
+      await expect(page.locator('.pe-busy')).toBeHidden();
+      await expect(page.locator('.pe-step-halftone')).toHaveText(/Halftone: Vintage/);
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      expect(after?.assetId).toBe(before?.assetId);
+      expect(after?.halftone).toMatchObject({ look: 'vintage', shirt: '#1f2a44', mode: 'whole' });
+      await page.keyboard.press('Control+z');
+      expect((await designs(page))[0]?.halftone).toBeUndefined();
+      expect(errors).toEqual([]);
+    });
+
+    test('a pixel step and a halftone save together in one undo; Remove takes the halftone off', async ({
+      page,
+    }) => {
+      await openApp(page);
+      await openEditor(page, 'glow.png');
+      const before = (await designs(page))[0];
+      await page.locator('.pe-tool-btn[data-tool="adjust"]').click();
+      await page.locator('.pe-slider', { hasText: 'Contrast' }).locator('.pe-number').fill('20');
+      await page.locator('.pe-slider', { hasText: 'Contrast' }).locator('.pe-number').press('Tab');
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-tool-btn[data-tool="halftone"]').click();
+      await page.locator('.pe-more summary').click();
+      const dot = page
+        .locator('.pe-slider', { hasText: 'holds dots down to' })
+        .locator('.pe-number');
+      await dot.fill('0.6');
+      await dot.press('Tab');
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      expect(after?.assetId).not.toBe(before?.assetId);
+      expect(after?.halftone).toMatchObject({ look: 'clean-fades', minDotMm: 0.6 });
+      // The calibration is kept for the next look.
+      expect(
+        await page.evaluate(() => JSON.parse(localStorage.getItem('printsheet:prefs:v1') ?? '{}')),
+      ).toMatchObject({ smallestDotMm: 0.6 });
+      await page.keyboard.press('Control+z');
+      const undone = (await designs(page))[0];
+      expect([undone?.assetId, undone?.halftone]).toEqual([before?.assetId, undefined]);
+      await page.keyboard.press('Control+Shift+z');
+      await reopen(page);
+      if ((page.viewportSize()?.width ?? 0) <= 820)
+        await page.locator('.pe-history-toggle').click();
+      await page.getByRole('button', { name: 'Remove halftone' }).click();
+      await expect(page.locator('.pe-step-halftone')).toHaveCount(0);
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      expect((await designs(page))[0]?.halftone).toBeUndefined();
+    });
+
+    test('White ink view shows the ink in white on dark film', async ({ page }) => {
+      await openApp(page);
+      await openEditor(page, 'glow.png');
+      await page.getByRole('button', { name: 'White ink view' }).click();
+      await expect(page.getByRole('button', { name: 'White ink view' })).toHaveAttribute(
+        'aria-pressed',
+        'true',
+      );
+      // The disc's opaque middle prints white ink.
+      await expect.poll(() => stagePixel(page, 0.5, 0.5)).toEqual([255, 255, 255, 255]);
     });
   });
 }

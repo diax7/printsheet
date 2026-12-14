@@ -32,14 +32,17 @@ export const PROJECT_MAGIC = 'PSHEET01';
  * opening it, while they refuse a split job instead of showing it as one sheet with gaps.
  * Version 3 marks vector designs, whose source files older copies would not keep.
  * Version 4 marks photo edits, whose originals older copies would drop when they clean up.
+ * Version 5 marks halftoned designs: a version 4 copy reads designs field by field, so it would
+ * open the file without a word and print the soft parts as haze.
  */
-export const PROJECT_VERSION = 4;
+export const PROJECT_VERSION = 5;
 
 /**
- * The lowest version that holds this sheet: 4 with a photo edit, 3 with a vector design, 2 for a
- * split job, else 1.
+ * The lowest version that holds this sheet: 5 with a halftone, 4 with a photo edit, 3 with a
+ * vector design, 2 for a split job, else 1.
  */
 export function formatVersion(sheet: Sheet, assets: ReadonlyMap<string, ImageAsset>): number {
+  if (sheet.designs.some((d) => d.halftone)) return 5;
   if (sheet.designs.some((d) => assets.get(d.assetId)?.edit)) return 4;
   if (sheet.designs.some((d) => assets.get(d.assetId)?.vector)) return 3;
   return sheet.settings.layout === 'split' ? 2 : 1;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { decode } from 'fast-png';
 import { openSession } from '@/photo/client';
+import { halftone, isBinaryAlpha, lookSettings } from '@/photo/halftone';
 import { replay } from '@/photo/recipe';
 import type { EditStep, Rgba } from '@/photo/types';
 
@@ -60,6 +61,20 @@ describe('the editor engine client', () => {
     expect(await replaced).toBeNull();
     expect(await first).toBeNull();
     expect(await last).not.toBeNull();
+  });
+
+  it('a preview with dots is screened at the printed pitch; still() and later previews are not', async () => {
+    const root = pattern(400, 300);
+    const session = await openSession(root);
+    // 400 px printed 100 mm wide: 4 px per mm, the same at preview scale 1.
+    const dots = { settings: lookSettings('clean-fades', '#141414', 0.45), mmPerRootPx: 0.25 };
+    const screened = await session.preview([], 'rest', dots);
+    expect(screened && isBinaryAlpha(screened.image)).toBe(true);
+    expect(screened?.image.data).toEqual(halftone(pattern(400, 300), dots.settings, 4).data);
+    const plain = await session.still([]);
+    expect(plain.image.data).toEqual(pattern(400, 300).data);
+    expect((await session.preview([]))?.image.data).toEqual(pattern(400, 300).data);
+    session.close();
   });
 
   it('finish() returns the replayed pixels as a PNG, trimmed and masked', async () => {

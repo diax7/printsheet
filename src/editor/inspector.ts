@@ -31,6 +31,8 @@ import { printSizeChips, type PrefsAccess } from '@/editor/print-size-chips';
 import { PART, quantityControl } from '@/editor/quantity';
 import { shownPrintSizes } from '@/prefs';
 import { openShortcuts } from '@/editor/shortcuts';
+import { openHalftoneDialog } from '@/editor/halftone-dialog';
+import { LOOK_NAMES } from '@/photo/shirts';
 import { canEditPhoto } from '@/photo/ui/screen';
 import type { Store } from '@/store/store';
 
@@ -348,6 +350,31 @@ function photoSection(ctx: Ctx, d: Design): HTMLElement | null {
   return section(button);
 }
 
+/** The look the designs print with ("Mixed" when they differ), and the button that changes it. */
+function halftoneSection(ctx: Ctx, chosen: readonly Design[]): HTMLElement {
+  const looks = new Set(chosen.map((d) => d.halftone?.look ?? null));
+  const [only] = looks;
+  const text = looks.size > 1 ? 'Mixed' : only ? LOOK_NAMES[only] : 'None';
+  const ids = chosen.map((d) => d.id);
+  const change = textButton(
+    'halftone',
+    'Change…',
+    () => openHalftoneDialog(ctx.store, ids),
+    'btn btn-outline ht-open',
+  );
+  change.setAttribute('aria-label', 'Change halftone');
+  change.title = 'Print soft parts as dots';
+  return section(
+    el(
+      'div',
+      { class: 'ht-row' },
+      el('span', { class: 'label', text: 'Halftone' }),
+      el('span', { class: 'ht-current', text }),
+      change,
+    ),
+  );
+}
+
 function renderSingle(ctx: Ctx, d: Design): HTMLElement {
   const { sheet, assets } = ctx.store.get();
   const issues = findIssues(sheet, assets, ctx.store.get().masks).get(d.id) ?? [];
@@ -357,6 +384,7 @@ function renderSingle(ctx: Ctx, d: Design): HTMLElement {
     summarySection(ctx, d, new Map([[d.id, issues]]), d.locked),
     photoSection(ctx, d),
     detailsSection(ctx, d, [d.id], d.locked),
+    halftoneSection(ctx, [d]),
     arrangeSection(ctx, d),
     quantitySection(ctx, groupOf(ctx, d)),
     actionsSection(ctx, [d.id], d.locked),
@@ -426,6 +454,7 @@ function renderMany(ctx: Ctx, ids: string[], group: DesignGroup | null): HTMLEle
             }),
           ),
         ]),
+    halftoneSection(ctx, chosen),
     section(
       el('h2', { text: 'Align' }),
       alignRow(ctx, ids, false),
