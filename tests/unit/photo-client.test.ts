@@ -138,6 +138,37 @@ describe('the editor engine client', () => {
     expect(out.hash).toMatch(/^[0-9a-f]{24}$/);
   });
 
+  it('finish() with upscale 2 doubles the art; its trim is in the whole upscaled result', async () => {
+    // Off-centre art with uneven margins: a red block at x 10..39, y 50..69 of 100 × 80.
+    const root: Rgba = { width: 100, height: 80, data: new Uint8ClampedArray(100 * 80 * 4) };
+    for (let y = 50; y < 70; y++)
+      for (let x = 10; x < 40; x++) root.data.set([255, 0, 0, 255], (y * 100 + x) * 4);
+    const session = await openSession(root);
+    const out = await session.finish([], 2);
+    const { trim } = out;
+    // About twice the block (the kernel adds at most a pixel of soft edge on each side).
+    expect(trim.w).toBeGreaterThanOrEqual(60);
+    expect(trim.w).toBeLessThanOrEqual(62);
+    expect(trim.h).toBeGreaterThanOrEqual(40);
+    expect(trim.h).toBeLessThanOrEqual(42);
+    // Its centre is the block's centre, doubled: the art keeps its place.
+    expect(trim.x + trim.w / 2).toBeCloseTo(2 * 25, 5);
+    expect(trim.y + trim.h / 2).toBeCloseTo(2 * 60, 5);
+    expect([out.widthPx, out.heightPx]).toEqual([trim.w, trim.h]);
+    const png = decode(new Uint8Array(await out.png.arrayBuffer()));
+    expect([png.width, png.height]).toEqual([trim.w, trim.h]);
+    for (let i = 0; i < png.data.length; i += 4) {
+      if (png.data[i + 3]) expect(Array.from(png.data.subarray(i, i + 3))).toEqual([255, 0, 0]);
+    }
+    // Art at the image's edge: the first crop is clamped there, so the trim starts at 0.
+    const corner: Rgba = { width: 50, height: 50, data: new Uint8ClampedArray(50 * 50 * 4) };
+    for (let y = 0; y < 10; y++)
+      for (let x = 0; x < 10; x++) corner.data.set([0, 0, 255, 255], (y * 50 + x) * 4);
+    const edge = await (await openSession(corner)).finish([], 2);
+    expect(edge.trim).toMatchObject({ x: 0, y: 0 });
+    expect(edge.trim.w).toBeGreaterThanOrEqual(20);
+  });
+
   it('finish() refuses a result with nothing left to print', async () => {
     const root = pattern(20, 20);
     for (let i = 3; i < root.data.length; i += 4) root.data[i] = 5;

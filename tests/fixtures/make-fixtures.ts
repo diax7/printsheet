@@ -253,6 +253,14 @@ async function main(): Promise<void> {
       ((x >> 9) + (y >> 9)) % 2 === 0 ? [200, 40, 120, 255] : [0, 0, 0, 0],
     ),
   );
+  // Art of 4000 px on a white 6000 px canvas: once the white is removed, the whole image
+  // doubled is past 100 MP but the art doubled is not.
+  writeFileSync(
+    join(OUT, 'padded-6000.png'),
+    png(6000, 6000, (x, y) =>
+      x >= 1000 && x < 5000 && y >= 1000 && y < 5000 ? [30, 60, 200, 255] : [255, 255, 255, 255],
+    ),
+  );
   // The smallest possible design, and a long hairline that is shrunk hard to fit the sheet.
   writeFileSync(
     join(OUT, 'pixel.png'),

@@ -1,5 +1,8 @@
 import type { BackgroundSettings } from '@/photo/ops/background';
 import type { AreaSettings, BrushSettings } from '@/photo/ops/brush';
+import type { FilterSettings, RecolourSettings } from '@/photo/ops/colour';
+import type { GrungeSettings } from '@/photo/ops/grunge';
+import type { OutlineSettings } from '@/photo/ops/outline';
 import type { SpecksSettings } from '@/photo/ops/specks';
 import type { EdgeSettings } from '@/photo/ops/edges';
 import type { KnockoutSettings } from '@/photo/ops/knockout';
@@ -37,7 +40,12 @@ export type EditStep =
   | ({ id: string; tool: 'transparency' } & TransparencySettings)
   | ({ id: string; tool: 'brush' } & BrushSettings)
   | ({ id: string; tool: 'area' } & AreaSettings)
-  | ({ id: string; tool: 'specks' } & SpecksSettings);
+  | ({ id: string; tool: 'specks' } & SpecksSettings)
+  | ({ id: string; tool: 'recolour' } & RecolourSettings)
+  | ({ id: string; tool: 'filter' } & FilterSettings)
+  | ({ id: string; tool: 'grunge' } & GrungeSettings)
+  /** Grows the image by `width` on every side, so it is a geometry step like crop. */
+  | ({ id: string; tool: 'outline' } & OutlineSettings);
 
 export type EditTool = EditStep['tool'];
 
@@ -52,6 +60,10 @@ export const EDIT_TOOLS: readonly EditTool[] = [
   'brush',
   'area',
   'specks',
+  'recolour',
+  'filter',
+  'grunge',
+  'outline',
 ];
 
 /** The tools that change pixels in place and keep the image's size and place. */
@@ -63,6 +75,7 @@ export const PIXEL_TOOLS = [
   'brush',
   'area',
   'specks',
+  'grunge',
 ] as const satisfies readonly EditTool[];
 
 export type PixelStep = Extract<EditStep, { tool: (typeof PIXEL_TOOLS)[number] }>;

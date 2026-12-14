@@ -13,51 +13,25 @@ import {
   type HalftoneSettings,
 } from '@/photo/halftone';
 import { DEFAULT_SHIRT, LOOK_NAMES } from '@/photo/shirts';
-import type { Rgba, StepResult } from '@/photo/types';
+import type { Rgba } from '@/photo/types';
 import { slider } from '@/photo/ui/controls';
+import { paint, shrink } from '@/photo/ui/thumbs';
 import type { Tool, ToolContext, ToolPanel } from '@/photo/ui/tool';
 import { loadPrefs, MIN_DOT_RANGE, savePrefs } from '@/prefs';
 
 type Choice = HalftoneLook | 'none';
 
-/** Longest side of a look thumbnail, and the print scale its dots are drawn at. */
-const THUMB_SIDE = 96;
+/** The print scale a look thumbnail's dots are drawn at. */
 const THUMB_PX_PER_MM = 5;
 
 const CHOICES: readonly Choice[] = ['none', ...(Object.keys(LOOKS) as HalftoneLook[])];
 
 const nameOf = (choice: Choice): string => (choice === 'none' ? 'None' : LOOK_NAMES[choice]);
 
-/** The photo shrunk to thumbnail size, read back as straight RGBA. */
-function shrink(result: StepResult): Rgba | null {
-  const { width, height, data } = result.image;
-  const scale = Math.min(1, THUMB_SIDE / Math.max(width, height));
-  const w = Math.max(1, Math.round(width * scale));
-  const h = Math.max(1, Math.round(height * scale));
-  const source = document.createElement('canvas');
-  source.width = width;
-  source.height = height;
-  const pixels = new ImageData(width, height);
-  pixels.data.set(data);
-  source.getContext('2d')?.putImageData(pixels, 0, 0);
-  const small = document.createElement('canvas');
-  small.width = w;
-  small.height = h;
-  const ctx = small.getContext('2d', { willReadFrequently: true });
-  if (!ctx) return null;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(source, 0, 0, w, h);
-  return { width: w, height: h, data: ctx.getImageData(0, 0, w, h).data };
-}
-
 function drawThumb(canvas: HTMLCanvasElement, small: Rgba, settings: HalftoneSettings | null) {
   const pixels: Rgba = { ...small, data: small.data.slice() };
   if (settings) screenInPlace(pixels, settings, THUMB_PX_PER_MM);
-  canvas.width = small.width;
-  canvas.height = small.height;
-  const image = new ImageData(small.width, small.height);
-  image.data.set(pixels.data);
-  canvas.getContext('2d')?.putImageData(image, 0, 0);
+  paint(canvas, pixels);
 }
 
 interface Fields {

@@ -1165,6 +1165,140 @@ empty.
   - `upscale doubles px and keeps cm`
   - `16384 px image is refused with the limit message`
 
+**Revised (2026-12-15, decided while the owner is away, before the CTO plan review):**
+- **Release and format.** Phase 5 ships alone, after 3b and 4. Project files become version 8
+  when an edit holds a recolour, filter or outline step, or an upscale.
+- **Recolour** is a pixel step `{ tool: 'recolour'; mode: 'colour' | 'invert'; colour }`. One
+  colour: every inked pixel takes the colour, alpha kept exactly (a soft edge stays soft). Invert:
+  RGB inverts, alpha kept. Colour row as in Background: White, Black, the eyedropper and a hex
+  field. History name "Recolour" / "Invert".
+- **Filters** is a pixel step `{ tool: 'filter'; filter; strength 0..100; level; colours?; seed? }`:
+  - `grayscale` (luma, Rec. 709); `posterize` (`level` 2..8 per channel); `threshold` (`level`
+    1..254: luma at or above it white, below black); `duotone` (two colours, dark to light by
+    luma); `grunge` (seeded value noise, `seed` a whole number, `level` 1..100 how much it eats).
+  - Strength blends RGB from the original to the filtered (default 80). Only grunge touches alpha
+    and only ever lowers it; a speck of eaten alpha prints as a hole, which is the look.
+  - Grunge noise is computed in root pixels (the noise cell is 8 root px), so the preview shows
+    the pattern Done prints, only finer; a property test checks grunge never raises alpha.
+  - The panel shows the five filters as 96 px thumbnails of the photo (like the Halftone looks),
+    then the controls of the chosen one.
+- **Outline** is a step `{ tool: 'outline'; width: root px 1..`MAX_OUTLINE_PX` (500); colour }`
+  that grows the frame: `stepFrame` widens the region by `width` on every side (in root pixels,
+  so it is the same under turns), and replay pads the image by `width × scale` and paints the
+  outline under the art.
+  - The shape is every pixel with alpha above `FAINT_ALPHA_MAX` (haze does not bloat it). An
+    exact Euclidean distance transform (two 1-D passes) gives each pixel its distance to the
+    shape; within `width` it is the outline colour at alpha 255, hard-edged (DTF prints a pixel
+    or not). The art is drawn over it with "source over", so its soft edge becomes opaque on the
+    outline colour.
+  - Width in the panel is mm (Thin 1, Medium 2, Thick 4, or a typed value), turned into root px
+    with the design's mm per root px. Colour row: White (default), Black, eyedropper, hex.
+  - The region may now reach outside the root: `plainPixels` (Restore) returns clear for a pixel
+    outside the root; a crop rect may start up to the recipe's total outline width outside the
+    root (validation computes that total first); Tap area and brush points get the same margin.
+  - Memory: the distance pass is one Float32 per pixel of the padded image; outline refuses past
+    `MAX_IMPORT_AREA` like Upscale.
+- **Upscale 2x is a setting of the edit, not a step** (`ImageEdit.upscale?: 2`, like halftone is
+  beside the recipe). Done replays the recipe at the root's resolution, then upscales the result
+  (bicubic in straight RGB, alpha separately, clamped), then clears the faint haze and trims.
+  - Why not a step: steps after a 2x step would replay at twice the size (four times the memory
+    and time on a phone), and Restore after it could only bring back nearest-neighbour root
+    pixels. As a final setting every step stays at root resolution and Restore stays exact.
+  - Placement: `resultFrame` reports `scale` 2; `placementOf` divides the trim by it; `Placed`
+    gains `scale`, and `placeDesign` works in mm per root pixel, so the cm size and place stay.
+  - The tool shows now and after: px, cm and DPI at the design's size. It refuses before Done
+    when the result passes 16384 px a side or 100 MP ("Upscale 2x would make W × H px; the
+    largest this can make is …"), and on a phone at the measured iPhone limit once the owner
+    measures it (until then the same limits).
+  - The preview does not show the upscale (it would only show at 100% zoom); History shows
+    "Upscale 2x" with Remove, like the halftone row. Undo entries hold steps, halftone and
+    upscale.
+- **Tests** (added to the task lists above):
+  - unit `recolour keeps alpha exactly`, `invert twice is the identity`
+  - unit `posterize 2 leaves only 0 or 255 per channel`, `grunge is the same for the same seed`,
+    `filters never raise alpha`, `strength 0 changes nothing`
+  - unit `a 2 mm outline on a 300 DPI design adds 24 px each side`, `outline pixels are opaque`,
+    `a soft edge becomes opaque on the outline`, `haze does not grow the outline`, `outline then
+    turn then crop keeps the frame and the pixels in step`, `restore inside the outline margin is
+    clear`
+  - unit `upscale doubles px and keeps cm` (placement through Done), `16384 px image is refused
+    with the limit message`, `upscale is the same at any step order` (setting, not step)
+  - validate bounds for each new step and for `upscale`; project file version 8
+  - e2e both sizes: Outline 2 mm white on a logo, Done keeps the art in place and grows the
+    design by 2 mm each side; Upscale 2x doubles px and keeps cm; a filter thumbnail applies.
+
+**Revised after the CTO plan review (83, no blocker):**
+- **Upscale reaches every place halftone does (M1).** The edit's state is `{ steps, halftone,
+  upscale }` everywhere the screen keeps one:
+  - `Entry` (undo and redo), `isStart`, `changeCount` and the discard prompt, the resume session
+    (`saveSession` and the `resume` constructor path), `ToolPanel.upscale?()` beside
+    `halftone?()`, `pending()`, `applyTool` and `appliedLabel`, the History row with Remove.
+  - Done: a change of upscale is a pixel change. `done()` no longer returns early when only the
+    upscale changed; `finishPixels` runs when the steps or the upscale changed; an empty recipe
+    with an upscale is not "back to original"; `editedAsset` puts `upscale` in the `edit`, so
+    the image id hashes it.
+  - `mmPerRootPx` is worked out from the root, not the edited asset:
+    `design.widthMm / (asset.widthPx / scale)` where `scale` is the asset's upscale (1 or 2).
+    Fix for print's `pxPerMm`, the preview dot pitch, Outline's mm and the Upscale readout all
+    read it.
+  - `resultFrame(steps, root, upscale)` returns `scale` and a `size` multiplied by it.
+    `parseTrim` checks the trim against that size; `parseImageEdit` reads `upscale` (only 2)
+    and refuses an edit whose frame × 2 passes 16384 px a side or 100 MP.
+  - Tests: `Upscale only, Done makes a 2x image`; `an upscale-only change asks before
+    discarding`; `reopen an upscaled design: a 2 mm outline is still 24 px at 300 DPI and Fix
+    for print reads the same px per mm`; `save and load an upscaled edit keeps it`; `resume
+    restores upscale`.
+- **Colour maps replay with Adjust for Restore (M2).** Recolour, invert, grayscale, posterize,
+  threshold and duotone are per-pixel colour maps like Adjust. `Track.adjusts` becomes one ordered
+  list of colour-map runs, replayed by `plainPixels`, so Restore brings a pixel back as the colour
+  maps before it left it. Grunge (alpha holes) and Outline are not colour maps: Restore undoes
+  them, which is what restoring means. Test: `restore after recolour gives the recoloured pixel`,
+  and one for a filter.
+- **Upscale interpolates premultiplied colour (M3).** Bicubic on alpha-weighted RGB, then divided
+  back by alpha, clamped; RGB 0 where alpha is 0. Otherwise the cleared pixels' black pulls every
+  new edge pixel grey. Done trims before upscaling (keeping a 2 px border for the kernel), then
+  upscales, clears the faint haze and trims again, so clear margins cost nothing. The first trim
+  reads the image after `clearFaintPixels`; `edit.trim` is in the full upscaled frame (first
+  offset × 2 plus the second), and the placement test uses off-centre art with uneven margins. Test: `upscale
+  of a red square on clear black keeps edge RGB red`.
+- **Grunge makes hard holes, its cell in mm (M4).** Noise above the threshold sets alpha to 0,
+  else alpha is kept: no soft pixels, so Fix for print and Transparency stay quiet. The cell size
+  is chosen in mm (1 mm default) and stored in root px at apply time; the noise is computed in
+  root-pixel coordinates, so the preview and Done show one pattern and the printed grain is the
+  same at any resolution. Tests: `grunge leaves only 0 or the original alpha`; `grunge cell is
+  1 mm at two resolutions`.
+- **Outline ignores stray islands (M5).** The outline shape is the pixels with alpha above 10,
+  less 8-connected islands smaller than `minArea` root px² (0.05 mm² at apply time, stored in
+  the step; a 0.5 mm round dot is 0.196 mm² and keeps its outline). On the preview the area is scaled by scale², so a stray opaque pixel is dropped on both
+  sides and a real 0.5 mm dot keeps its outline on both. Test: `an isolated 1 px opaque pixel
+  gets no outline at full size or at scale 0.2`; `a 0.5 mm round dot keeps its outline at full
+  size and at scale 0.2`.
+- **Limits (Minors 1 to 3).** `MAX_OUTLINE_PX` is 4000; the area limit bounds memory. Outline and
+  Upscale check the grown frame (× 2 for upscale) against 16384 px and 100 MP in three places:
+  `screen.valid()` before apply, the Upscale readout, and `parseImageEdit` on load; each refusal
+  names the largest that fits. The crop, brush and tap margin (the recipe's total outline width)
+  is a superset on purpose. A worker that dies at Done shows the error toast and keeps the saved
+  resume session; one test proves the edit survives.
+- **The iPhone measurement** is a Phase 6 task, owner Dhia: the fixtures script writes three test
+  images (25, 50 and 100 MP); he opens each on his iPhone, applies Upscale 2x and Done, and
+  reports which come back. The limit is set from that before Phase 6 ships.
+- **Preview padding (Minor 4):** the pad is the integer `round(width × scale)` on every side and
+  `toRoot` is built from that same integer.
+- **As built (code review, 2026-12-15).** Three points differ from the text above, on purpose.
+  - The crop, brush and tap margin in `validate.ts` is a fixed `REACH = MAX_IMPORT_SIDE`, not
+    the recipe's outline width. With the outline width as the margin, removing an outline could
+    make a saved recipe fail to load.
+  - The island search is bounded: each search stops at `minArea` pixels or at a pixel already
+    kept, so its memory is the area and not a queue the size of the image.
+  - Upscale checks the whole image doubled. When only a margin a step cleared is in the way, the
+    refusal adds "Crop the clear margin first."
+- **Order of grunge and outline:** grunge then outline fills holes within the width with the
+  outline colour; outline then grunge eats the outline too. Both are kept as they are.
+- **Noted:** holes narrower than twice the width (letter counters) fill with the outline colour,
+  the usual sticker look. Outline width and grunge cell are stored in root px, so resizing the
+  design later changes them in print, as with specks. The grunge thumbnail shows a 96 px crop of
+  the photo's middle at print scale, so its grain is visible.
+
 ---
 
 ## Phase 6: preflight and print size (task level)

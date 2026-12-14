@@ -25,7 +25,7 @@ async function handle(
   if (request.type === 'fixes') {
     return { result: engine.fixes(request.steps, request.facts), transfer: [] };
   }
-  const result = await engine.finish(request.steps);
+  const result = await engine.finish(request.steps, request.upscale);
   return { result, transfer: [result.mask.cells.buffer] };
 }
 

@@ -5,6 +5,7 @@
  */
 import { el } from '@/editor/dom';
 import type { HalftoneSettings } from '@/photo/halftone';
+import { FILTER_LABELS } from '@/photo/ops/colour';
 import { LOOK_NAMES } from '@/photo/shirts';
 import type { EditStep } from '@/photo/types';
 
@@ -16,6 +17,14 @@ export interface HistoryActions {
   backToOriginal(): void;
   editHalftone(): void;
   removeHalftone(): void;
+  editUpscale(): void;
+  removeUpscale(): void;
+}
+
+/** The edit's settings beside the steps, each shown above them. */
+export interface EditSettings {
+  halftone: HalftoneSettings | null;
+  upscale: 1 | 2;
 }
 
 /** The names History shows for the steps that have one fixed name. */
@@ -28,16 +37,26 @@ const NAMES: Partial<Record<EditStep['tool'], string>> = {
   transparency: 'Fix transparency',
   area: 'Erase area',
   specks: 'Remove faint specks',
+  grunge: 'Grunge',
+  outline: 'Outline',
+};
+
+type StepOf<T extends EditStep['tool']> = Extract<EditStep, { tool: T }>;
+
+/** The names of the steps named by their settings. */
+const NAMED_BY: { [T in EditStep['tool']]?: (step: StepOf<T>) => string } = {
+  brush: (step) => (step.mode === 'erase' ? 'Erase' : 'Restore'),
+  recolour: (step) => (step.mode === 'invert' ? 'Invert' : 'Recolour'),
+  filter: (step) => FILTER_LABELS[step.filter],
+  turn: (step) => {
+    if (step.quarter === 0) return 'Flip';
+    return step.flipX || step.flipY ? 'Rotate and flip' : 'Rotate';
+  },
 };
 
 export function stepLabel(step: EditStep): string {
-  const name = NAMES[step.tool];
-  if (name) return name;
-  if (step.tool === 'brush') return step.mode === 'erase' ? 'Erase' : 'Restore';
-  if (step.tool !== 'turn') return step.tool;
-  const flipped = step.flipX || step.flipY;
-  if (step.quarter === 0) return 'Flip';
-  return flipped ? 'Rotate and flip' : 'Rotate';
+  const named = NAMED_BY[step.tool] as ((s: EditStep) => string) | undefined;
+  return NAMES[step.tool] ?? named?.(step) ?? step.tool;
 }
 
 /**
@@ -77,20 +96,33 @@ function small(text: string, label: string, run: () => void): HTMLButtonElement 
   return b;
 }
 
-/** The halftone on top of every step: it is the design's, so it has no place in the order. */
-function halftoneRow(halftone: HalftoneSettings, actions: HistoryActions): HTMLElement {
-  const label = `Halftone: ${LOOK_NAMES[halftone.look]}`;
+/** A setting's row on top of every step: it applies to the whole result, not at a place. */
+function settingRow(kind: string, label: string, edit: () => void, remove: () => void) {
   return el(
     'li',
-    { class: 'pe-step pe-step-halftone' },
+    { class: `pe-step pe-step-${kind}` },
     el('span', { class: 'pe-step-name', text: label }),
-    small('Edit', 'Edit halftone', () => actions.editHalftone()),
-    small('Remove', 'Remove halftone', () => actions.removeHalftone()),
+    small('Edit', `Edit ${kind}`, edit),
+    small('Remove', `Remove ${kind}`, remove),
   );
 }
 
+/** The rows of the settings that are on: the halftone, then the upscale. */
+function settingRows(settings: EditSettings, actions: HistoryActions): HTMLElement[] {
+  const rows: HTMLElement[] = [];
+  const { halftone, upscale } = settings;
+  if (halftone) {
+    const label = `Halftone: ${LOOK_NAMES[halftone.look]}`;
+    rows.push(settingRow('halftone', label, actions.editHalftone, actions.removeHalftone));
+  }
+  if (upscale === 2) {
+    rows.push(settingRow('upscale', 'Upscale 2x', actions.editUpscale, actions.removeUpscale));
+  }
+  return rows;
+}
+
 /**
- * Fills `list` with the steps, and the halftone above them; `shown` is the step count being
+ * Fills `list` with the steps, and the settings above them; `shown` is the step count being
  * previewed, if any.
  */
 export function renderHistory(
@@ -98,7 +130,7 @@ export function renderHistory(
   steps: readonly EditStep[],
   shown: number | null,
   actions: HistoryActions,
-  halftone: HalftoneSettings | null = null,
+  settings: EditSettings = { halftone: null, upscale: 1 },
 ): void {
   const rows = steps
     .map((step, index) => {
@@ -119,6 +151,9 @@ export function renderHistory(
     disabled: steps.length === 0,
   });
   back.addEventListener('click', () => actions.backToOriginal());
-  const top = halftone ? [halftoneRow(halftone, actions)] : [];
-  list.replaceChildren(...top, ...rows, row('Original', 0, shown, actions, back));
+  list.replaceChildren(
+    ...settingRows(settings, actions),
+    ...rows,
+    row('Original', 0, shown, actions, back),
+  );
 }

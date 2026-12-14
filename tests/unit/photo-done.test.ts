@@ -135,6 +135,76 @@ describe('Done puts the edit on the sheet', () => {
     near(again.sheet.designs[0], { ...design('d1', { angleDeg: 30, flipY: true }) });
   });
 
+  it('upscale keeps the printed size and place through every move', async () => {
+    // Off-centre art, turned and cropped: the result is 500 × 500 root px, trimmed unevenly.
+    const steps = [quarter, crop];
+    const trim = { x: 10, y: 20, w: 300, h: 400 };
+    const twice = { x: 20, y: 40, w: 600, h: 800 };
+    const start = [design('d1', { angleDeg: 30, flipY: true })];
+    const plain = await run(start, steps, finished(trim));
+    const sheet: Sheet = { designs: start, settings: DEFAULT_SETTINGS };
+    const at = (assets: ImageAsset[]) =>
+      new Map([['root', root], ...assets.map((a) => [a.id, a] as const)]);
+    // 1 → 2: the root's design onto an upscaled edit.
+    const up = await finishEdit({
+      sheet,
+      assets: at([]),
+      designIds: ['d1'],
+      root,
+      steps,
+      finished: finished(twice, 'up'),
+      upscale: 2,
+    });
+    expect(up.asset?.edit?.upscale).toBe(2);
+    const { assetId: _p, ...samePlace } = plain.sheet.designs[0] as Design;
+    near(up.sheet.designs[0], samePlace);
+    expect(up.sheet.designs[0]?.assetId).toBe(up.asset?.id);
+    const upAsset = up.asset as ImageAsset;
+    // 2 → 2 with one more crop, against the same crop without the upscale.
+    const more: EditStep = { id: 'c2', tool: 'crop', rect: { x: 600, y: 0, w: 300, h: 500 } };
+    const moreTrim = { x: 4, y: 6, w: 200, h: 290 };
+    const plainMore = await finishEdit({
+      sheet: plain.sheet,
+      assets: at([plain.asset as ImageAsset]),
+      designIds: ['d1'],
+      root,
+      steps: [...steps, more],
+      finished: finished(moreTrim, 'pm'),
+    });
+    const upMore = await finishEdit({
+      sheet: up.sheet,
+      assets: at([upAsset]),
+      designIds: ['d1'],
+      root,
+      steps: [...steps, more],
+      finished: finished({ x: 8, y: 12, w: 400, h: 580 }, 'um'),
+      upscale: 2,
+    });
+    const { assetId: _a, ...sameMore } = plainMore.sheet.designs[0] as Design;
+    near(upMore.sheet.designs[0], sameMore);
+    // 2 → 1: the upscale removed, the steps kept.
+    const down = await finishEdit({
+      sheet: up.sheet,
+      assets: at([upAsset]),
+      designIds: ['d1'],
+      root,
+      steps,
+      finished: finished(trim, 'down'),
+    });
+    const { assetId: _b, ...samePlain } = plain.sheet.designs[0] as Design;
+    near(down.sheet.designs[0], samePlain);
+    // 2 → root: back to the original.
+    const back = await finishEdit({
+      sheet: up.sheet,
+      assets: at([upAsset]),
+      designIds: ['d1'],
+      root,
+      steps: [],
+      finished: null,
+    });
+    near(back.sheet.designs[0], { ...design('d1', { angleDeg: 30, flipY: true }) });
+  });
+
   it('back to original returns the root id and creates no asset', async () => {
     const out = await run([design('d1')], [], null);
     expect(out.asset).toBeNull();
