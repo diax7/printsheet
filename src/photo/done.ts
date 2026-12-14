@@ -29,7 +29,10 @@ export interface DoneOutput {
 }
 
 /** The image made by an edit. Its id hashes its pixels and its recipe. */
-async function editedAsset(input: DoneInput, finished: Finished): Promise<ImageAsset> {
+async function editedAsset(
+  input: Pick<DoneInput, 'root' | 'steps'>,
+  finished: Finished,
+): Promise<ImageAsset> {
   const { root, steps } = input;
   const edit: ImageEdit = { originalId: root.id, steps: [...steps], trim: finished.trim };
   const key = new Blob([finished.hash, '\n', JSON.stringify(edit)]);
@@ -51,13 +54,15 @@ function placed(asset: ImageAsset, root: ImageAsset): Placed {
 }
 
 /**
- * The sheet after Done: each chosen design moves onto the new image (or back onto the root
- * original), keeping its art where it printed.
+ * The sheet with each of `designIds` moved onto `target` (an edit of `root`, or `root` itself),
+ * keeping its art where it printed. Synchronous, so a caller can apply it to the sheet as it is
+ * at the moment it commits.
  */
-export async function finishEdit(input: DoneInput): Promise<DoneOutput> {
-  const { finished, root } = input;
-  const asset = finished ? await editedAsset(input, finished) : null;
-  const target = asset ?? root;
+export function moveOnto(
+  input: Pick<DoneInput, 'sheet' | 'assets' | 'designIds' | 'root'>,
+  target: ImageAsset,
+): Sheet {
+  const { root } = input;
   const to = placed(target, root);
   const chosen = new Set(input.designIds);
   const designs = input.sheet.designs.map((design) => {
@@ -66,9 +71,27 @@ export async function finishEdit(input: DoneInput): Promise<DoneOutput> {
     if (!current) throw new Error(`The image of "${design.name}" is missing.`);
     return { ...placeDesign(design, placed(current, root), to), assetId: target.id };
   });
+  return { ...input.sheet, designs };
+}
+
+/** The new image of an edit and its shape mask; null for an empty recipe. */
+export async function editedImage(
+  input: Pick<DoneInput, 'root' | 'steps' | 'finished'>,
+): Promise<{ asset: ImageAsset; mask: ShapeMask } | null> {
+  const { finished } = input;
+  if (!finished) return null;
+  return { asset: await editedAsset(input, finished), mask: withSum(finished.mask) };
+}
+
+/**
+ * The sheet after Done: each chosen design moves onto the new image (or back onto the root
+ * original), keeping its art where it printed.
+ */
+export async function finishEdit(input: DoneInput): Promise<DoneOutput> {
+  const made = await editedImage(input);
   return {
-    asset,
-    mask: finished ? withSum(finished.mask) : null,
-    sheet: { ...input.sheet, designs },
+    asset: made?.asset ?? null,
+    mask: made?.mask ?? null,
+    sheet: moveOnto(input, made?.asset ?? input.root),
   };
 }

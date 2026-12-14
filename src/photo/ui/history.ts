@@ -18,9 +18,20 @@ export interface HistoryActions {
   removeHalftone(): void;
 }
 
+/** The names History shows for the steps that have one fixed name. */
+const NAMES: Partial<Record<EditStep['tool'], string>> = {
+  crop: 'Crop',
+  adjust: 'Adjust',
+  background: 'Remove background',
+  edges: 'Edges',
+  knockout: 'Knockout',
+  transparency: 'Fix transparency',
+};
+
 export function stepLabel(step: EditStep): string {
-  if (step.tool === 'crop') return 'Crop';
-  if (step.tool === 'adjust') return 'Adjust';
+  const name = NAMES[step.tool];
+  if (name) return name;
+  if (step.tool !== 'turn') return step.tool;
   const flipped = step.flipX || step.flipY;
   if (step.quarter === 0) return 'Flip';
   return flipped ? 'Rotate and flip' : 'Rotate';

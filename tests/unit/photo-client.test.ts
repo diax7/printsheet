@@ -3,6 +3,7 @@ import { decode } from 'fast-png';
 import { openSession } from '@/photo/client';
 import { halftone, isBinaryAlpha, lookSettings } from '@/photo/halftone';
 import { replay } from '@/photo/recipe';
+import { softCount } from '@/photo/ops/transparency';
 import type { EditStep, Rgba } from '@/photo/types';
 
 function pattern(width: number, height: number): Rgba {
@@ -19,7 +20,27 @@ const brighter = (n: number): EditStep => ({
   saturation: 0,
 });
 
+/** Hard-edged stripes 13 px wide, wider than the preview: shrunk, their edges blend. */
+function stripes(width: number, height: number): Rgba {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++)
+      if (x % 26 < 13) data.set([20, 90, 200, 255], (y * width + x) * 4);
+  }
+  return { width, height, data };
+}
+
 describe('the editor engine client', () => {
+  it('counts soft pixels at full size, where a hard edge has none', async () => {
+    const session = await openSession(stripes(4000, 40));
+    const preview = await session.still([]);
+    expect(preview.scale).toBeLessThan(1);
+    expect(softCount(preview.image).soft).toBeGreaterThan(0);
+    const inked = softCount(stripes(4000, 40)).inked;
+    expect(await session.softCount([])).toEqual({ soft: 0, inked });
+    session.close();
+  });
+
   it('runs on the main thread when there is no worker', async () => {
     const session = await openSession(pattern(8, 8));
     expect(session.onMainThread).toBe(true);

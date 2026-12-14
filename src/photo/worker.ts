@@ -21,6 +21,7 @@ async function handle(
     const result = engine.preview(request.steps, request.quality, request.dots);
     return { result, transfer: [result.image.data.buffer] };
   }
+  if (request.type === 'count') return { result: engine.softCount(request.steps), transfer: [] };
   const result = await engine.finish(request.steps);
   return { result, transfer: [result.mask.cells.buffer] };
 }

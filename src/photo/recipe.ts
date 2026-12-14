@@ -5,8 +5,19 @@
  */
 import { apply, startFrame, stepFrame, turnMatrix, type Frame } from '@/photo/frame';
 import { applyAdjust, type AdjustStep } from '@/photo/ops/adjust';
+import { applyBackground } from '@/photo/ops/background';
+import { applyEdges } from '@/photo/ops/edges';
+import { applyKnockout } from '@/photo/ops/knockout';
+import { applyTransparency } from '@/photo/ops/transparency';
 import { cropPixels, orient } from '@/photo/ops/geometry';
-import type { EditStep, PixelRect, Rgba, StepResult } from '@/photo/types';
+import {
+  PIXEL_TOOLS,
+  type EditStep,
+  type PixelRect,
+  type PixelStep,
+  type Rgba,
+  type StepResult,
+} from '@/photo/types';
 
 const clamp = (v: number, max: number): number => Math.min(max, Math.max(0, Math.round(v)));
 
@@ -26,6 +37,17 @@ function cropBox(img: Rgba, before: Frame, kept: PixelRect, scale: number): Pixe
   return { x: x0, y: y0, w: Math.max(1, x1 - x0), h: Math.max(1, y1 - y0) };
 }
 
+/** A clean-up step, in place; `scale` is the image's pixels per root pixel. */
+function applyPixelStep(image: Rgba, step: PixelStep, scale: number): void {
+  if (step.tool === 'background') applyBackground(image, step, scale);
+  else if (step.tool === 'edges') applyEdges(image, step, scale);
+  else if (step.tool === 'knockout') applyKnockout(image, step);
+  else applyTransparency(image, step);
+}
+
+const isPixelStep = (step: EditStep): step is PixelStep =>
+  (PIXEL_TOOLS as readonly string[]).includes(step.tool);
+
 /**
  * The recipe's result. `root` is the root original, or for a preview the root already scaled
  * down by `opts.scale` (its pixels per root pixel), which crop rectangles are scaled by.
@@ -43,6 +65,10 @@ export function replay(
       const run: AdjustStep[] = [step];
       while (steps[i + 1]?.tool === 'adjust') run.push(steps[++i] as AdjustStep);
       applyAdjust(image, run);
+      continue;
+    }
+    if (isPixelStep(step)) {
+      applyPixelStep(image, step, opts.scale);
       continue;
     }
     const next = stepFrame(frame, step);

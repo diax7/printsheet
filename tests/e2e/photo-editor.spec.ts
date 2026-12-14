@@ -83,6 +83,81 @@ async function stagePixel(page: Page, fx: number, fy: number): Promise<number[]>
   );
 }
 
+/** A point in the middle of white-logo's ring once its white margin is trimmed (280 px wide). */
+const RING: [number, number] = [0.5, 0.5 + 110 / 280];
+
+/** Alpha of the pixels of an asset's image at points given as fractions of its size. */
+async function assetAlpha(
+  page: Page,
+  assetId: string,
+  points: Array<[number, number]>,
+): Promise<number[]> {
+  return page.evaluate(
+    async ([id, at]) => {
+      const s = (window as unknown as { __printsheet: { state(): AppState } }).__printsheet.state();
+      const asset = s.assets.get(id);
+      if (!asset) return [];
+      const bitmap = await createImageBitmap(asset.blob);
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return [];
+      ctx.drawImage(bitmap, 0, 0);
+      return at.map(([fx, fy]) => {
+        const x = Math.min(bitmap.width - 1, Math.floor(bitmap.width * fx));
+        const y = Math.min(bitmap.height - 1, Math.floor(bitmap.height * fy));
+        return ctx.getImageData(x, y, 1, 1).data[3] ?? -1;
+      });
+    },
+    [assetId, points] as const,
+  );
+}
+
+/** How many pixels of an asset's image are neither clear nor solid. */
+async function softPixels(page: Page, assetId: string): Promise<number> {
+  return page.evaluate(async (id) => {
+    const s = (window as unknown as { __printsheet: { state(): AppState } }).__printsheet.state();
+    const asset = s.assets.get(id);
+    if (!asset) return -1;
+    const bitmap = await createImageBitmap(asset.blob);
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return -1;
+    ctx.drawImage(bitmap, 0, 0);
+    const data = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    let soft = 0;
+    for (let i = 3; i < data.length; i += 4) soft += data[i] && data[i] !== 255 ? 1 : 0;
+    return soft;
+  }, assetId);
+}
+
+/** The page point over the first stage pixel along the middle row near `colour`. */
+async function stagePointWhere(
+  page: Page,
+  colour: [number, number, number],
+): Promise<{ x: number; y: number }> {
+  const point = await page.evaluate((want) => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.pe-canvas');
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return null;
+    const y = Math.floor(canvas.height / 2);
+    const row = ctx.getImageData(0, y, canvas.width, 1).data;
+    const rect = canvas.getBoundingClientRect();
+    for (let x = 0; x < canvas.width; x++) {
+      const i = x * 4;
+      const near = want.every((c, k) => Math.abs((row[i + k] ?? 0) - c) <= 4);
+      // Twelve matching pixels in a row: the middle of the band, never its blended edge.
+      if (near && want.every((c, k) => Math.abs((row[i + 48 + k] ?? 0) - c) <= 4))
+        return {
+          x: rect.left + ((x + 6) * rect.width) / canvas.width,
+          y: rect.top + (y * rect.height) / canvas.height,
+        };
+    }
+    return null;
+  }, colour);
+  if (!point) throw new Error(`no stage pixel near ${colour.join(', ')}`);
+  return point;
+}
+
 for (const size of [
   { name: 'computer', width: 1440, height: 900 },
   { name: 'phone', width: 390, height: 844 },
@@ -360,7 +435,15 @@ for (const size of [
     test('no sideways overflow', async ({ page }) => {
       await openApp(page);
       await openEditor(page);
-      for (const tool of ['crop', 'adjust', 'halftone']) {
+      for (const tool of [
+        'crop',
+        'background',
+        'edges',
+        'knockout',
+        'transparency',
+        'adjust',
+        'halftone',
+      ]) {
         await page.locator(`.pe-tool-btn[data-tool="${tool}"]`).click();
         const overflow = await page.evaluate(() => {
           const pe = document.querySelector('.pe');
@@ -489,6 +572,141 @@ for (const size of [
       await page.locator('.pe-done').click();
       await expect(page.locator('.pe')).toHaveCount(0);
       expect((await designs(page))[0]?.halftone).toBeUndefined();
+    });
+
+    test('Background finds the white border, removes it from the edges and keeps the enclosed white', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'white-logo.png');
+      const before = (await designs(page))[0];
+      await page.locator('.pe-tool-btn[data-tool="background"]').click();
+      const auto = page.locator('.pe-colour[data-source="auto"]');
+      await expect(auto).toBeEnabled();
+      await expect(auto).toHaveAttribute('aria-checked', 'true');
+      await expect(page.locator('.pe-hex')).toHaveValue('#ffffff');
+      await expect(page.getByText('No background colour at the edges')).toBeHidden();
+      await shot(page, `${size.name}-background`);
+      await page.locator('.pe-apply').click();
+      await expect(page.locator('.pe-step-pick', { hasText: 'Remove background' })).toHaveCount(1);
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      // The white margin is trimmed away; the ring prints where it printed.
+      // Within half a pixel: the soft edge can trim one more pixel on one side.
+      expect(after?.xMm ?? 0).toBeCloseTo(before?.xMm ?? 0, 1);
+      expect(after?.yMm ?? 0).toBeCloseTo(before?.yMm ?? 0, 1);
+      expect((after?.widthMm ?? 0) / (before?.widthMm ?? 1)).toBeCloseTo(280 / 400, 1);
+      const recipe = (await edits(page))[after?.assetId ?? ''];
+      expect(recipe?.steps).toMatchObject([
+        { tool: 'background', colour: '#ffffff', mode: 'edges', tolerance: 20, soft: true },
+      ]);
+      // Outside the ring is clear; the ring and the white eye inside it stay.
+      expect(
+        await assetAlpha(page, after?.assetId ?? '', [[0.02, 0.02], RING, [0.5, 0.5]]),
+      ).toEqual([0, 255, 255]);
+      await page.keyboard.press('Control+z');
+      expect((await designs(page))[0]?.assetId).toBe(before?.assetId);
+      expect(errors).toEqual([]);
+    });
+
+    test('the eyedropper picks the pixel under the loupe', async ({ page }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'white-logo.png');
+      await page.locator('.pe-tool-btn[data-tool="background"]').click();
+      await expect(page.locator('.pe-colour[data-source="auto"]')).toBeEnabled();
+      // The stage shows the photo as it is before this tool; find the ring's red on it.
+      await page.locator('.pe-colour[data-source="black"]').click();
+      await expect(page.locator('.pe-hex')).toHaveValue('#000000');
+      await expect.poll(() => stagePixel(page, 0.5, 0.5).then((p) => p[3])).toBe(255);
+      const pick = page.locator('.pe-pick');
+      await pick.click();
+      await expect(pick).toHaveAttribute('aria-pressed', 'true');
+      await expect(page.locator('.pe-overlay')).toHaveClass(/is-picking/);
+      const red = await stagePointWhere(page, [210, 30, 40]);
+      await page.mouse.move(red.x, red.y);
+      await page.mouse.down();
+      await expect(page.locator('.pe-loupe')).toBeVisible();
+      await page.mouse.up();
+      await expect(page.locator('.pe-loupe')).toBeHidden();
+      await expect(pick).toHaveAttribute('aria-pressed', 'false');
+      await expect(page.locator('.pe-hex')).toHaveValue('#d21e28');
+      await expect(page.locator('.pe-colour[aria-checked="true"]')).toHaveCount(0);
+      await expect(pick).toHaveAccessibleName('Pick colour from the photo, picked #d21e28');
+      await expect(pick.locator('.pe-colour-swatch')).toBeVisible();
+      await page.locator('.pe-colour[data-source="white"]').click();
+      await expect(pick.locator('.pe-colour-swatch')).toBeHidden();
+      expect(errors).toEqual([]);
+    });
+
+    test('Background says so when the edges have no one colour', async ({ page }) => {
+      await openApp(page);
+      await openEditor(page, 'photo.jpg');
+      await page.locator('.pe-tool-btn[data-tool="background"]').click();
+      await expect(page.getByText('No background colour at the edges')).toBeVisible();
+      await expect(page.locator('.pe-colour[data-source="auto"]')).toBeDisabled();
+      await page.locator('.pe-colour[data-source="white"]').click();
+      await expect(page.locator('.pe-hex')).toHaveValue('#ffffff');
+    });
+
+    test('Edges and Knockout each add one step with their settings', async ({ page }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'white-logo.png');
+      await page.locator('.pe-tool-btn[data-tool="background"]').click();
+      await expect(page.locator('.pe-hex')).toHaveValue('#ffffff');
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-tool-btn[data-tool="edges"]').click();
+      await page.locator('[data-group="pe-edges-shrink"][data-value="2"]').click();
+      await shot(page, `${size.name}-edges`);
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-tool-btn[data-tool="knockout"]').click();
+      await page.locator('[data-group="pe-knockout-colour"][data-value="white"]').click();
+      await shot(page, `${size.name}-knockout`);
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      const recipe = (await edits(page))[after?.assetId ?? ''];
+      expect(recipe?.steps).toMatchObject([
+        { tool: 'background' },
+        { tool: 'edges', shrink: 2, fringe: true },
+        { tool: 'knockout', colour: 'white', tolerance: 10, fade: 30 },
+      ]);
+      // White knocked out: the eye is clear now; the ring stays.
+      expect(await assetAlpha(page, after?.assetId ?? '', [[0.5, 0.5], RING])).toEqual([0, 255]);
+      expect(errors).toEqual([]);
+    });
+
+    test('Transparency counts the soft pixels, offers Halftone, and Make solid leaves none', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'glow.png');
+      await page.locator('.pe-tool-btn[data-tool="transparency"]').click();
+      await expect(page.locator('.pe-readout')).toHaveText(/^Soft pixels: \d+% of the design$/);
+      const instead = page.getByRole('button', { name: 'Use halftone instead' });
+      await expect(instead).toBeVisible();
+      // The soft pixels show in magenta.
+      await shot(page, `${size.name}-transparency`);
+      await instead.click();
+      await expect(page.locator('.pe-halftone')).toBeVisible();
+      await page.getByRole('button', { name: 'Cancel this tool (Esc)' }).click();
+      await page.locator('.pe-tool-btn[data-tool="transparency"]').click();
+      await page.locator('[data-group="pe-transparency-fix"][data-value="solid"]').click();
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      const recipe = (await edits(page))[after?.assetId ?? ''];
+      expect(recipe?.steps).toMatchObject([
+        { tool: 'transparency', mode: 'solid', threshold: 128 },
+      ]);
+      expect(await softPixels(page, after?.assetId ?? '')).toBe(0);
+      expect(errors).toEqual([]);
     });
 
     test('White ink view shows the ink in white on dark film', async ({ page }) => {

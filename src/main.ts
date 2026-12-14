@@ -45,7 +45,8 @@ import { Packer } from '@/model/packer';
 import { bandsFor, fallbackTop } from '@/model/pages';
 import { mountLayoutControls } from '@/editor/layout-controls';
 import { mountActionBar } from '@/editor/action-bar';
-import { offerPhotoSession, openPhotoEditor } from '@/photo/ui/screen';
+import { removeBackgrounds, type BatchResult } from '@/photo/batch-background';
+import { canEditPhoto, offerPhotoSession, openPhotoEditor } from '@/photo/ui/screen';
 import { mountSpacePan } from '@/editor/space-pan';
 import { mountShortcutsKey } from '@/editor/shortcuts';
 import { mountTopbar } from '@/editor/topbar';
@@ -296,15 +297,74 @@ async function addFiles(files: ReadonlyArray<{ blob: Blob; name: string }>): Pro
     const { sheet, ids } = placeNewDesigns(store.get().sheet, usable);
     store.commit(sheet, { selection: ids });
     toastVectorWarnings(warnings);
-    const opaque = usable.filter((a) => !a.hasTransparency).length;
-    if (opaque)
-      toast(
-        `${opaque} image${opaque === 1 ? ' has' : 's have'} no transparent background and will print as a solid rectangle.`,
-        'error',
-      );
+    // Vector designs stay vector: the Photo Editor does not open them, so neither does this.
+    offerBackgroundRemoval(usable.filter((a) => !a.hasTransparency && canEditPhoto(a)));
   } catch (error) {
     toast(
       `Could not add the images: ${error instanceof Error ? error.message : String(error)}`,
+      'error',
+    );
+  } finally {
+    busy.hidden = true;
+  }
+}
+
+const plural = (n: number, one: string, many: string): string => `${n} ${n === 1 ? one : many}`;
+
+/** Images added with no transparency print as solid rectangles: offer to take the background off. */
+function offerBackgroundRemoval(opaque: readonly ImageAsset[]): void {
+  if (opaque.length === 0) return;
+  toast(
+    `${plural(opaque.length, 'image has', 'images have')} a background. Remove it?`,
+    'info',
+    15000,
+    { label: 'Remove', run: () => void removeAddedBackgrounds(opaque) },
+  );
+}
+
+/** Up to this many images left as they were are named one by one, each with its editor link. */
+const NAMED_KEPT = 3;
+
+/** One image left with its background: its name, and a way into the Photo Editor. */
+function keptNotice(asset: ImageAsset, why: string): void {
+  const design = store.get().sheet.designs.find((d) => d.assetId === asset.id);
+  const open = design
+    ? {
+        label: 'Open in the Photo Editor',
+        run: () => void openPhotoEditor({ store, designId: design.id }),
+      }
+    : undefined;
+  toast(`Not removed from "${asset.name}": ${why}.`, 'error', 12000, open);
+}
+
+/** What happened to each image after a batch removal. */
+function reportBatch(result: BatchResult): void {
+  if (result.removed.length) {
+    toast(`Background removed: ${plural(result.removed.length, 'image', 'images')}.`);
+  }
+  const left = [
+    ...result.kept.map((asset) => ({ asset, why: 'no plain colour at the edges' })),
+    ...result.failed.map(({ asset, reason }) => ({ asset, why: reason })),
+  ];
+  if (left.length > NAMED_KEPT) {
+    toast(`Not removed: ${plural(left.length, 'image', 'images')}.`, 'error', 12000);
+    return;
+  }
+  for (const { asset, why } of left) keptNotice(asset, why);
+}
+
+/** Removes the plain backgrounds, in one undo step for all, then says what happened to each. */
+async function removeAddedBackgrounds(opaque: readonly ImageAsset[]): Promise<void> {
+  busy.hidden = false;
+  try {
+    reportBatch(
+      await removeBackgrounds(store, opaque, (done, total) => {
+        busy.textContent = `Removing ${done} of ${total}…`;
+      }),
+    );
+  } catch (error) {
+    toast(
+      `Could not remove the backgrounds: ${error instanceof Error ? error.message : String(error)}`,
       'error',
     );
   } finally {

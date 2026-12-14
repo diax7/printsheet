@@ -8,6 +8,7 @@
  * lattice anchored to the design's centre and turned with it, so the same design gives the same
  * dots on screen, in a PNG and in a PDF, whatever its size on the sheet.
  */
+import { distanceFrom } from '@/photo/colour';
 import type { Rgba } from '@/photo/types';
 
 export type HalftoneLook = 'clean-fades' | 'soft-feel' | 'vintage' | 'fine-detail';
@@ -69,8 +70,6 @@ const ELLIPSE_WEIGHT = 0.5;
 const SPOT_SAMPLES = 128;
 /** Below this alpha a pixel's colour, read back from a canvas, is too coarse to print as is. */
 const FAINT_ALPHA = 64;
-/** The most colours whose fade is remembered at once in whole mode. */
-const RAMP_CACHE = 1 << 16;
 /** Cell indices are packed into one number; this keeps them positive. */
 const CELL_OFFSET = 1 << 20;
 const CELL_SPAN = 1 << 21;
@@ -127,33 +126,6 @@ export function lookSettings(
   minDotMm: number,
 ): HalftoneSettings {
   return { ...LOOKS[look], shirt, minDotMm };
-}
-
-// Colour distance
-
-function linear(c: number): number {
-  const v = c / 255;
-  return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
-}
-
-const labF = (t: number): number =>
-  t > 216 / 24389 ? Math.cbrt(t) : (t * 24389) / 27 / 116 + 16 / 116;
-
-/** sRGB (0 to 255) to CIE Lab (D65). */
-export function toLab(r: number, g: number, b: number): [number, number, number] {
-  const R = linear(r);
-  const G = linear(g);
-  const B = linear(b);
-  const x = labF((0.4124 * R + 0.3576 * G + 0.1805 * B) / 0.95047);
-  const y = labF(0.2126 * R + 0.7152 * G + 0.0722 * B);
-  const z = labF((0.0193 * R + 0.1192 * G + 0.9505 * B) / 1.08883);
-  return [116 * y - 16, 500 * (x - y), 200 * (y - z)];
-}
-
-export function parseHex(hex: string): [number, number, number] {
-  const m = /^#([0-9a-f]{6})$/i.exec(hex);
-  const n = m ? Number.parseInt(m[1] as string, 16) : 0;
-  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 
 // Masks
@@ -282,22 +254,15 @@ function coverage(img: Rgba, s: HalftoneSettings): Uint8Array {
     for (let i = 0; i < n; i++) out[i] = data[i * 4 + 3] as number;
     return out;
   }
-  const [sr, sg, sb] = parseHex(s.shirt);
-  const [sl, sa, sbb] = toLab(sr, sg, sb);
-  const cache = new Map<number, number>();
+  const fromShirt = distanceFrom(s.shirt);
+  const reach = Math.max(1, s.fadeReach);
   for (let i = 0; i < n; i++) {
-    // A photo can hold millions of colours: start the cache again rather than let it grow.
-    if (cache.size >= RAMP_CACHE) cache.clear();
-    const r = data[i * 4] as number;
-    const g = data[i * 4 + 1] as number;
-    const b = data[i * 4 + 2] as number;
-    const key = (r << 16) | (g << 8) | b;
-    let ramp = cache.get(key);
-    if (ramp === undefined) {
-      const [l, a, bb] = toLab(r, g, b);
-      ramp = Math.min(1, Math.hypot(l - sl, a - sa, bb - sbb) / Math.max(1, s.fadeReach));
-      cache.set(key, ramp);
-    }
+    const d = fromShirt(
+      data[i * 4] as number,
+      data[i * 4 + 1] as number,
+      data[i * 4 + 2] as number,
+    );
+    const ramp = Math.min(1, d / reach);
     out[i] = Math.round((data[i * 4 + 3] as number) * s.level * ramp);
   }
   return out;

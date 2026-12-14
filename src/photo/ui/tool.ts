@@ -4,6 +4,7 @@
  */
 import type { Size } from '@/photo/frame';
 import type { HalftoneSettings } from '@/photo/halftone';
+import type { SoftCount } from '@/photo/ops/transparency';
 import type { StageView } from '@/photo/ui/stage';
 import type { EditStep, StepResult } from '@/photo/types';
 
@@ -24,8 +25,12 @@ export interface ToolContext {
   readonly halftone: HalftoneSettings | null;
   /** `before` on the small copy without dots, for a tool's own thumbnails. */
   plain(): Promise<StepResult>;
+  /** Soft and inked pixels of `before` at full size (the small copy would show false ones). */
+  softCount(): Promise<SoftCount>;
   /** Shows the photo on a shirt of this colour. */
   showShirt(hex: string): void;
+  /** Closes this tool without applying it and opens the tool `id`. */
+  openTool(id: string): void;
 }
 
 export interface ToolPanel {
