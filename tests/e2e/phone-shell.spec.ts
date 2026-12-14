@@ -266,9 +266,10 @@ test('the controls move into the sheets and back, in their places, never copied'
         return `${selector} x${found.length} in ${parent?.className ?? '?'}[${index}]`;
       }),
     );
-  // The layout follows a media query whose change event comes at the next frame: wait for the
-  // computer layout to be in place before recording it.
+  // The layout follows a media query whose change event comes at a later frame, while CSS hides
+  // the bottom bar at once: wait for the controls themselves to be back before recording them.
   await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.locator('#app > #inspector')).toHaveCount(1);
   await expect(bottomBar(page).getByRole('button')).toHaveCount(0);
   const pc = await layout();
   await page.setViewportSize({ width: 390, height: 844 });
