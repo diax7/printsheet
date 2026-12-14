@@ -20,6 +20,9 @@ them).
   a sheet), and the last sheet is trimmed to its designs or kept full length, as you choose.
 - **Real sizes everywhere.** Select a design and its print size shows on it (`30.0 × 50.0 cm`),
   live while you resize. Type an exact width or height. The list shows every design with its size.
+- **Print sizes in one tap.** Adult front 28 cm, adult back, youth, toddler, left chest, sleeve,
+  hat (at most 6 cm high) and neck label, each keeping the design's proportions. Choose several
+  designs to size them all at once. Save your own sizes and hide the ones you never print.
 - **Empty borders trimmed.** Transparent space around an image is cut off when you add it, so the
   size you see is the size of the ink.
 - **Quantity per design.** Each design has one row in the list with minus, the number and plus:
@@ -51,6 +54,9 @@ them).
   your designs on the shirt colour. This is for viewing only; exports are always transparent.
 - **Undo and redo**, automatic saving in your browser, and project files (`.printsheet`) to keep a
   sheet for a reorder or move it to another computer.
+- **Recent sheets.** New, Open and opening another sheet keep the one you leave under Recent sheets,
+  with a picture, its length and its prints, so a reorder is a tap away. Open a copy to change a
+  reorder and leave the original as it was. They stay in this browser only; Save keeps a file.
 
 ## How to use it
 

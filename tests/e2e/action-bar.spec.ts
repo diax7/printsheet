@@ -523,7 +523,7 @@ test.describe('at 1000 px wide', () => {
     await expect(page.locator('#new-sheet')).toBeHidden();
     await page.click('#file-menu');
     await expect(page.locator('#file-menu')).toHaveAttribute('aria-expanded', 'true');
-    for (const id of ['#new-sheet', '#open-project', '#save-project'])
+    for (const id of ['#new-sheet', '#open-project', '#recent-sheets', '#save-project'])
       await expect(page.locator(id)).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('#save-project')).toBeHidden();
@@ -559,7 +559,7 @@ test('at 1440 px the file buttons sit in the bar and the film length is in sight
 });
 
 test('every top-bar control stays in reach from 821 to 1440 px wide', async ({ page }) => {
-  for (const width of [1440, 1261, 1260, 1101, 1100, 1000, 900, 821]) {
+  for (const width of [1440, 1341, 1340, 1261, 1260, 1101, 1100, 1000, 900, 821]) {
     await page.setViewportSize({ width, height: 800 });
     const clipped = await page
       .locator('.topbar .toolbar')

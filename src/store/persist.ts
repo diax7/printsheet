@@ -21,56 +21,26 @@ import {
 } from 'idb-keyval';
 import { validateSheetLenient } from '@/model/validate';
 import { formatVersion, PROJECT_VERSION } from '@/store/project-file';
-import type { FileFormat, ImageAsset, Sheet, VectorSource } from '@/model/types';
-import { isFileFormat } from '@/image/format';
+import {
+  ASSET_PREFIX,
+  fromStored,
+  SOURCE_PREFIX,
+  toStored,
+  type StoredAsset,
+  type StoredSource,
+} from '@/store/stored-asset';
+import type { ImageAsset, Sheet } from '@/model/types';
 
 const DB = 'printsheet';
 const SHEET_KEY = 'sheet';
-const ASSET_PREFIX = 'asset:';
-const SOURCE_PREFIX = 'source:';
 
-interface StoredAsset {
+/**
+ * Which recent sheet the open sheet is (`recent.ts`): its id, and the `savedAt` of its entry
+ * when this tab last filed or opened it, so a stale tab never overwrites a newer filing.
+ */
+export interface RecentLink {
   id: string;
-  name: string;
-  blob: Blob;
-  widthPx: number;
-  heightPx: number;
-  hasTransparency: boolean;
-  format?: FileFormat;
-  vector?: Omit<VectorSource, 'blob'>;
-}
-
-interface StoredSource {
-  id: string;
-  blob: Blob;
-}
-
-function toStored(a: ImageAsset): StoredAsset {
-  const stored: StoredAsset = {
-    id: a.id,
-    name: a.name,
-    blob: a.blob,
-    widthPx: a.widthPx,
-    heightPx: a.heightPx,
-    hasTransparency: a.hasTransparency,
-    ...(a.format ? { format: a.format } : {}),
-  };
-  if (a.vector) {
-    const { blob: _blob, ...vector } = a.vector;
-    stored.vector = vector;
-  }
-  return stored;
-}
-
-/** A stored image back in memory; a vector whose source file is gone stays a plain image. */
-function fromStored(a: StoredAsset, sources: ReadonlyMap<string, Blob>): ImageAsset {
-  const { format, vector, ...rest } = a;
-  const blob = vector && sources.get(vector.sourceId);
-  return {
-    ...rest,
-    ...(isFileFormat(format) ? { format } : {}),
-    ...(vector && blob ? { vector: { ...vector, blob } } : {}),
-  };
+  savedAt?: number;
 }
 
 export interface Autosave {
@@ -80,7 +50,14 @@ export interface Autosave {
    * The saved sheet and its images, or null when nothing is saved. Designs that cannot be used
    * are left out and counted in `dropped`, so one bad design never loses the whole sheet.
    */
-  load(): Promise<{ sheet: Sheet; assets: Map<string, ImageAsset>; dropped: number } | null>;
+  load(): Promise<{
+    sheet: Sheet;
+    assets: Map<string, ImageAsset>;
+    dropped: number;
+    recent: RecentLink | null;
+  } | null>;
+  /** The open sheet's recent link, written with the next save. */
+  setRecent(link: RecentLink): void;
   /** Stop saving (after a failed restore, so the broken data is not overwritten). */
   pause(paused: boolean): void;
   /** True when every change so far is safely stored (nothing waiting, nothing failed). */
@@ -101,6 +78,9 @@ export function createAutosave(
   let lastOk = true;
   let paused = false;
   let mayDelete = false;
+  let recent: RecentLink | null = null;
+  /** The number of the newest scheduled save; only it may report "Saved". */
+  let latest = 0;
   // Only one tab cleans up images; the lock is held for the life of the tab.
   if (typeof navigator !== 'undefined' && navigator.locks) {
     void navigator.locks.request('printsheet-autosave', { ifAvailable: true }, (lock) => {
@@ -114,6 +94,7 @@ export function createAutosave(
     sheet: Sheet,
     assets: ReadonlyMap<string, ImageAsset>,
     keep: ReadonlySet<string>,
+    link: RecentLink | null,
   ): Promise<void> {
     const stored = new Set((await keys(store())).map(String));
     const fresh: Array<[string, StoredAsset | StoredSource]> = [];
@@ -127,7 +108,8 @@ export function createAutosave(
       if (!stored.has(ASSET_PREFIX + id)) fresh.push([ASSET_PREFIX + id, toStored(a)]);
     }
     if (fresh.length) await setMany(fresh, store());
-    await set(SHEET_KEY, { version: formatVersion(sheet, assets), sheet }, store());
+    const linked = link ? { recentId: link.id, recentSavedAt: link.savedAt } : {};
+    await set(SHEET_KEY, { version: formatVersion(sheet, assets), sheet, ...linked }, store());
     if (!mayDelete) return;
     const stale = [...stored].filter(
       (k) => k.startsWith(ASSET_PREFIX) && !keep.has(k.slice(ASSET_PREFIX.length)),
@@ -154,17 +136,24 @@ export function createAutosave(
   return {
     schedule(sheet, assets, keep) {
       saved = false;
+      const mine = ++latest;
       if (paused) return;
       // "Saved" must not stay on screen while a newer change waits; a failure message stays up.
       if (lastOk) onStatus({ ok: true, message: 'Saving…' });
       window.clearTimeout(timer);
+      // The link belongs with this sheet: a later setRecent (another sheet opening) must not
+      // label this save.
+      const link = recent;
       timer = window.setTimeout(() => {
         chain = chain
-          .then(() => save(sheet, assets, keep))
+          .then(() => save(sheet, assets, keep, link))
           .then(
             () => {
-              saved = true;
               lastOk = true;
+              // An older save finishing while a newer change waits must not claim "Saved": the
+              // page could then be left (or reloaded) before the newer change is stored.
+              if (mine !== latest) return;
+              saved = true;
               onStatus({ ok: true, message: 'Saved in this browser' });
             },
             (error: unknown) => {
@@ -173,7 +162,7 @@ export function createAutosave(
               onStatus({
                 ok: false,
                 message: quota
-                  ? 'Not saved: the browser is out of storage space. Use Save to keep a project file.'
+                  ? 'Not saved: the browser is out of storage space. Delete old recent sheets, or use Save to keep a project file.'
                   : `Not saved: ${error instanceof Error ? error.message : String(error)}. Use Save to keep a project file.`,
               });
             },
@@ -183,7 +172,7 @@ export function createAutosave(
 
     async load() {
       const stored = (await get(SHEET_KEY, store())) as
-        | { version?: number; sheet?: unknown }
+        | { version?: number; sheet?: unknown; recentId?: unknown; recentSavedAt?: unknown }
         | undefined;
       if (!stored?.sheet) return null;
       // A newer build may have saved a format this one would misread; refuse it, untouched.
@@ -203,7 +192,11 @@ export function createAutosave(
       }
       // One unusable design (malformed, or its image is gone) never loses the rest of the sheet.
       const { sheet, dropped } = validateSheetLenient(stored.sheet, new Set(assets.keys()));
-      return { sheet, assets, dropped };
+      return { sheet, assets, dropped, recent: readRecentLink(stored) };
+    },
+
+    setRecent(link) {
+      recent = link;
     },
 
     pause(value) {
@@ -218,6 +211,18 @@ export function createAutosave(
       saved = true;
     },
   };
+}
+
+/** The recent link of a saved record; null for a record from before recent sheets, or a bad one. */
+export function readRecentLink(stored: {
+  recentId?: unknown;
+  recentSavedAt?: unknown;
+}): RecentLink | null {
+  const { recentId, recentSavedAt } = stored;
+  if (typeof recentId !== 'string' || recentId.length === 0 || recentId.length > 64) return null;
+  return typeof recentSavedAt === 'number' && Number.isFinite(recentSavedAt)
+    ? { id: recentId, savedAt: recentSavedAt }
+    : { id: recentId };
 }
 
 /** Ask the browser not to evict saved work under storage pressure. */

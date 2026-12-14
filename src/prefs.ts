@@ -1,6 +1,6 @@
 /**
  * Preferences remembered in this browser (not part of the sheet or its undo history): the
- * workspace look, the user's own width presets and the last export settings.
+ * workspace look, the user's own width presets and print sizes, and the last export settings.
  */
 import {
   BUILT_IN_PRESETS,
@@ -10,6 +10,7 @@ import {
   type Preset,
   type Spacing,
 } from '@/model/types';
+import { BUILT_IN_PRINT_SIZES, parsePrintSizes, type PrintSize } from '@/model/print-sizes';
 
 export type Background = 'transparent' | 'white' | 'black' | 'custom';
 
@@ -24,6 +25,10 @@ export interface Prefs {
    */
   spacing: Spacing | null;
   presets: Preset[];
+  /** The user's own print sizes (a design's width), after the built-in ones. */
+  printSizes: PrintSize[];
+  /** Ids of built-in print sizes the user hid. */
+  hiddenPrintSizes: string[];
   exportOptions: Omit<ExportOptions, 'fileName'>;
 }
 
@@ -36,6 +41,8 @@ export const DEFAULT_PREFS: Prefs = {
   allowRotate: true,
   spacing: null,
   presets: [],
+  printSizes: [],
+  hiddenPrintSizes: [],
   exportOptions: {
     format: 'pdf',
     color: 'rgb',
@@ -89,6 +96,12 @@ export function loadPrefs(): Prefs {
     presets: Array.isArray(r['presets'])
       ? r['presets'].filter(isPreset).map((p) => ({ ...p, builtIn: false }))
       : [],
+    printSizes: parsePrintSizes(r['printSizes']),
+    hiddenPrintSizes: Array.isArray(r['hiddenPrintSizes'])
+      ? BUILT_IN_PRINT_SIZES.map((s) => s.id).filter((id) =>
+          (r['hiddenPrintSizes'] as unknown[]).includes(id),
+        )
+      : [],
     exportOptions: {
       format: e['format'] === 'png' ? 'png' : e['format'] === 'pdf' ? 'pdf' : d.format,
       color: e['color'] === 'cmyk' ? 'cmyk' : 'rgb',
@@ -117,4 +130,10 @@ export function savePrefs(prefs: Prefs): boolean {
 
 export function allPresets(prefs: Prefs): Preset[] {
   return [...BUILT_IN_PRESETS, ...prefs.presets];
+}
+
+/** The print sizes shown as chips: the built-ins the user did not hide, then the user's own. */
+export function shownPrintSizes(prefs: Prefs): PrintSize[] {
+  const hidden = new Set(prefs.hiddenPrintSizes);
+  return [...BUILT_IN_PRINT_SIZES.filter((s) => !hidden.has(s.id)), ...prefs.printSizes];
 }

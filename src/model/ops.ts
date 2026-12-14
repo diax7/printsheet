@@ -143,11 +143,20 @@ export function resizeEachKeepingCorner(
   widthMm: number,
   heightMm: number,
 ): Sheet {
-  const wanted = new Set(ids);
+  return resizeEachTo(sheet, new Map(ids.map((id) => [id, [widthMm, heightMm]])));
+}
+
+/**
+ * Give each design in `sizes` its own new size (width, height in mm), each keeping its top-left
+ * corner, in one pass over the sheet. A print size on ten different logos uses it.
+ */
+export function resizeEachTo(sheet: Sheet, sizes: ReadonlyMap<string, [number, number]>): Sheet {
   return {
     ...sheet,
     designs: sheet.designs.map((d) => {
-      if (!wanted.has(d.id)) return d;
+      const size = sizes.get(d.id);
+      if (!size) return d;
+      const [widthMm, heightMm] = size;
       const before = footprint(d);
       const resized = { ...d, widthMm, heightMm };
       const after = footprint(resized);
