@@ -1255,6 +1255,40 @@ input[aria-invalid='true'] {
   color: var(--muted);
 }
 
+/* The bank card match: as wide as a phone allows, so an upright card fits at its real size. */
+.calibrate-dialog {
+  width: min(520px, calc(100vw - 16px));
+}
+
+.calibrate-dialog .dialog-body {
+  padding: 16px 12px 4px;
+}
+
+.calibrate-area {
+  display: flex;
+  overflow-x: auto;
+}
+
+/* Auto margins centre the card, and a card wider than the area still scrolls from its edge. */
+.calibrate-card {
+  flex: none;
+  margin-inline: auto;
+  border: 2px solid var(--accent-strong);
+  background: var(--chrome);
+  box-sizing: border-box;
+}
+
+.calibrate-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.calibrate-controls input {
+  flex: 1;
+}
+
 /* "Choose what to add": one row per page or layer, the list scrolls inside the dialog. */
 .pick-list {
   display: grid;
@@ -1384,6 +1418,29 @@ input[aria-invalid='true'] {
   background: var(--chrome);
   color: var(--muted);
   margin: 0 0 12px;
+}
+
+.preflight {
+  list-style: none;
+  margin: 0 0 12px;
+  padding: 0;
+  display: grid;
+  gap: 6px;
+}
+
+.preflight-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-s);
+  background: var(--warn-soft);
+  color: #5c3800;
+}
+
+.preflight-row > span {
+  flex: 1 1 200px;
 }
 
 .notice.danger {

@@ -28,6 +28,13 @@ export interface StageView {
   fit(): void;
   /** Sets the zoom in percent (100 = one image pixel per screen pixel), around the centre. */
   setZoom(percent: number): void;
+  /**
+   * Sets exactly `scale` screen px per image px around the centre, past the zoom limits: the
+   * Print size view, where a large image printed small is shown smaller than any zoom allows.
+   */
+  setScale(scale: number): void;
+  /** Screen px per image px. */
+  scale(): number;
   zoomPercent(): number;
   isFit(): boolean;
   /** The shown image's full size in pixels, once there is one. */
@@ -263,7 +270,11 @@ class Stage implements StageView {
   private zoomAround(scale: number, at: Point): void {
     if (!this.current) return;
     const min = Math.min(fitView(this.box(), this.current.full).scale, 1) / 2;
-    const s = Math.min(MAX_ZOOM, Math.max(min, scale));
+    this.zoomTo(Math.min(MAX_ZOOM, Math.max(min, scale)), at);
+  }
+
+  /** Zooms to exactly `s` screen px per image px, keeping the image point under `at` there. */
+  private zoomTo(s: number, at: Point): void {
     const ix = (at.x - this.view.ox) / this.view.scale;
     const iy = (at.y - this.view.oy) / this.view.scale;
     this.setView({ scale: s, ox: at.x - ix * s, oy: at.y - iy * s, fit: false });
@@ -309,6 +320,16 @@ class Stage implements StageView {
   setZoom(percent: number): void {
     const { w, h } = this.box();
     this.zoomAround(percent / 100, { x: w / 2, y: h / 2 });
+  }
+
+  setScale(scale: number): void {
+    if (!this.current) return;
+    const { w, h } = this.box();
+    this.zoomTo(scale, { x: w / 2, y: h / 2 });
+  }
+
+  scale(): number {
+    return this.view.scale;
   }
 
   zoomPercent(): number {

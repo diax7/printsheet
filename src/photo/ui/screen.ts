@@ -17,6 +17,7 @@ import { MAX_EDIT_STEPS, type EditStep, type StepResult } from '@/photo/types';
 import { renderHistory, stepLabel, type HistoryActions } from '@/photo/ui/history';
 import { buildLayout, type EditorLayout } from '@/photo/ui/layout';
 import { createStage, type StageView } from '@/photo/ui/stage';
+import { calibrate, printSizeScale, toggleZoomMenu, zoomLabel } from '@/photo/ui/zoom-menu';
 import type { Tool, ToolContext, ToolPanel } from '@/photo/ui/tool';
 import { adjustTool } from '@/photo/ui/tools/adjust';
 import { filtersTool } from '@/photo/ui/tools/filters';
@@ -188,6 +189,8 @@ class PhotoEditor {
   private upscale: Upscale;
   /** Printed millimetres per root-original pixel, so preview dots have the printed pitch. */
   private readonly mmPerRootPx: number;
+  /** The stage scale of Print size once it was shown, so the label can say so. */
+  private printScale: number | null = null;
   private undoStack: Entry[] = [];
   private redoStack: Entry[] = [];
   private open: OpenTool | null = null;
@@ -285,8 +288,16 @@ class PhotoEditor {
     ui.toolApply.addEventListener('click', () => this.applyTool());
     ui.zoomOut.addEventListener('click', () => this.zoomBy(1 / ZOOM_STEP));
     ui.zoomIn.addEventListener('click', () => this.zoomBy(ZOOM_STEP));
-    ui.zoomValue.addEventListener('click', () =>
-      this.stage.isFit() ? this.stage.setZoom(100) : this.stage.fit(),
+    ui.zoomValue.addEventListener('click', (event) =>
+      toggleZoomMenu(ui.zoomValue, event.detail === 0, {
+        fit: () => this.stage.fit(),
+        actual: () => this.stage.setZoom(100),
+        printSize: () => void this.showPrintSize(),
+        calibrate: () =>
+          void calibrate().then(async (saved) => {
+            if (saved !== null) await this.showPrintSize();
+          }),
+      }),
     );
     for (const [bg, button] of ui.backgrounds) {
       button.addEventListener('click', () => {
@@ -302,7 +313,8 @@ class PhotoEditor {
   }
 
   private readonly onKey = (event: KeyboardEvent): void => {
-    if (document.querySelector('dialog[open]')) return;
+    // A dialog or a menu (the zoom menu) handles its own keys, Escape included.
+    if (document.querySelector('dialog[open], #popup-menu')) return;
     if (this.busy) {
       event.preventDefault();
       event.stopPropagation();
@@ -324,6 +336,7 @@ class PhotoEditor {
     enter: () => void this.done(),
     '0': () => this.stage.fit(),
     '1': () => this.stage.setZoom(100),
+    '2': () => void this.showPrintSize(),
     '=': () => this.zoomBy(ZOOM_STEP),
     '+': () => this.zoomBy(ZOOM_STEP),
     '-': () => this.zoomBy(1 / ZOOM_STEP),
@@ -365,13 +378,21 @@ class PhotoEditor {
     return true;
   }
 
+  /** Shows the design at its printed size, asking for the calibration the first time. */
+  private async showPrintSize(): Promise<void> {
+    const scale = await printSizeScale(this.mmPerRootPx);
+    if (scale === null || this.closed) return;
+    this.printScale = scale;
+    this.stage.setScale(scale);
+  }
+
   private zoomBy(factor: number): void {
     this.stage.setZoom(this.stage.zoomPercent() * factor);
   }
 
   private syncView(): void {
     const { ui, stage } = this;
-    ui.zoomValue.textContent = stage.isFit() ? 'Fit' : `${stage.zoomPercent()}%`;
+    ui.zoomValue.textContent = zoomLabel(stage.isFit(), stage.scale(), this.printScale);
     ui.compare.setAttribute('aria-pressed', String(stage.isBeforeShown()));
   }
 

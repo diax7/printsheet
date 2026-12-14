@@ -104,7 +104,9 @@ function viewBar(): Pick<EditorLayout, 'zoomOut' | 'zoomValue' | 'zoomIn' | 'bac
   const zoomValue = el('button', {
     type: 'button',
     class: 'zoom-value',
-    title: 'Fit (Ctrl+0) or 100% (Ctrl+1)',
+    title: 'Zoom',
+    'aria-haspopup': 'menu',
+    'aria-expanded': 'false',
     text: 'Fit',
   });
   const backgrounds = new Map<StageBackground, HTMLButtonElement>();

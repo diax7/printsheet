@@ -7,13 +7,18 @@ import { exportBlocker, findIssues } from '@/model/checks';
 import { contentLengthMm, sheetLengthMm } from '@/model/geometry';
 import { filmLengthMm, splitForExport } from '@/model/pages';
 import { formatCm, formatM } from '@/model/units';
-import type { ExportOptions, Sheet } from '@/model/types';
+import { setMinDot } from '@/model/ops';
+import type { ExportOptions, ImageAsset, Sheet } from '@/model/types';
 import { download, ExportCancelled, startExport, type RunningExport } from '@/export/client';
 import { defaultFileName, outputKind } from '@/export/output';
 import { pngBlocker, pngSize } from '@/export/png';
 import type { ExportFile, ExportRequest } from '@/export/worker';
 import { byId, el, radioGroup, toast } from '@/editor/dom';
 import { exportPreview, type ExportPreview } from '@/editor/export-preview';
+import { openHalftoneDialog } from '@/editor/halftone-dialog';
+import { findSoftAssets, preflightRows } from '@/editor/preflight';
+import { renderPreflight, type PreflightActions } from '@/editor/preflight-view';
+import { browserSoftCheck } from '@/editor/soft-check';
 import type { Prefs } from '@/prefs';
 import { renderVectorsForExport } from '@/vector/export-render';
 import {
@@ -334,6 +339,7 @@ function dialogElements(name: string) {
   return {
     summary: el('p', { class: 'summary-line' }),
     blockNotice: el('p', { class: 'notice danger', role: 'alert' }),
+    preflight: el('ul', { class: 'preflight', 'aria-label': 'Before printing', hidden: true }),
     infoNotice: el('p', { class: 'notice' }),
     progress: el('progress', { max: '1', value: '0', hidden: true }),
     progressText: el('p', { class: 'hint', hidden: true }),
@@ -363,6 +369,7 @@ function dialogBody(e: ReturnType<typeof dialogElements>, rows: OptionRow[]): HT
     el('p', { class: 'lead', text: 'Files at the exact print size, ready for the print shop.' }),
     e.summary,
     e.blockNotice,
+    e.preflight,
     el('div', { class: 'option-grid' }, ...rows.flatMap((r) => [r.label, r.control])),
     e.infoNotice,
     e.progress,
@@ -372,13 +379,14 @@ function dialogBody(e: ReturnType<typeof dialogElements>, rows: OptionRow[]): HT
 
 /**
  * Cancel and Escape stop the export in progress, or close the dialog when none runs. Listeners
- * on the shared dialog element are removed when it closes, so they never pile up.
+ * on the shared dialog element are removed when it closes, so they never pile up. Returns a
+ * signal that aborts when the dialog closes.
  */
 function wireCancel(
   dialog: HTMLDialogElement,
   cancelButton: HTMLButtonElement,
   running: () => { cancel(): void } | null,
-): void {
+): AbortSignal {
   const listeners = new AbortController();
   dialog.addEventListener('close', () => listeners.abort(), { once: true });
   dialog.addEventListener(
@@ -397,6 +405,7 @@ function wireCancel(
     if (now) now.cancel();
     else dialog.close();
   });
+  return listeners.signal;
 }
 
 /** The file name's ending, shown beside the name field. */
@@ -438,15 +447,108 @@ async function exportRequest(
   };
 }
 
-export function openExportDialog(
-  store: Store,
-  getPrefs: () => Prefs,
-  savePrefs: (p: Prefs) => void,
-): void {
+/** Shows the progress bar at "Preparing…" and returns the call that moves it on. */
+function startProgress(
+  progress: HTMLProgressElement,
+  text: HTMLElement,
+): (done: number, total: number, stage: string) => void {
+  progress.hidden = false;
+  text.hidden = false;
+  progress.removeAttribute('value');
+  text.textContent = 'Preparing…';
+  return (done, total, stage) => {
+    progress.max = total;
+    progress.value = done;
+    text.textContent = `${stage}: ${Math.round((done / total) * 100)}%`;
+  };
+}
+
+/** What the export dialog needs from the app. */
+export interface ExportDialogDeps {
+  store: Store;
+  getPrefs: () => Prefs;
+  savePrefs: (p: Prefs) => void;
+  /** Opens the Photo Editor on a design. */
+  editPhoto: (designId: string) => void;
+}
+
+/** The raster images of designs without halftone: the only ones a soft row can be about. */
+function softCandidates(state: AppState): ImageAsset[] {
+  const found = new Map<string, ImageAsset>();
+  for (const d of state.sheet.designs) {
+    const asset = state.assets.get(d.assetId);
+    if (asset && !asset.vector && !d.halftone) found.set(asset.id, asset);
+  }
+  return [...found.values()];
+}
+
+/**
+ * The preflight rows' actions. Each closes the export dialog first; a change to the sheet or the
+ * options opens it again with `reopen`, so the dialog never shows a sheet older than the store.
+ */
+function preflightActions(
+  deps: ExportDialogDeps,
+  opts: ExportOptions,
+  reopen: (next: ExportOptions) => void,
+): PreflightActions {
+  const dialog = byId<HTMLDialogElement>('export-dialog');
+  const { store } = deps;
+  return {
+    halftone: (ids) => {
+      const keep = { ...opts };
+      dialog.close();
+      openHalftoneDialog(store, ids, () => reopen(keep));
+    },
+    editPhoto: (id) => {
+      dialog.close();
+      deps.editPhoto(id);
+    },
+    useDot: (ids) => {
+      store.commit(setMinDot(store.get().sheet, ids, deps.getPrefs().smallestDotMm));
+      reopen({ ...opts });
+    },
+    use300: () => reopen({ ...opts, pngDpi: 300 }),
+  };
+}
+
+/**
+ * Draws the preflight list now and each time a soft image is found, until `closed` aborts.
+ * Returns the draw call, for a change of options.
+ */
+function mountPreflight(
+  list: HTMLElement,
+  deps: ExportDialogDeps,
+  opts: ExportOptions,
+  reopen: (next: ExportOptions) => void,
+  closed: AbortSignal,
+): () => void {
+  const opened = deps.store.get();
+  const actions = preflightActions(deps, opts, reopen);
+  let softAssets: ReadonlySet<string> = new Set();
+  const draw = (): void => {
+    if (closed.aborted) return;
+    const { sheet, assets, masks } = opened;
+    const smallestDotMm = deps.getPrefs().smallestDotMm;
+    const input = { sheet, assets, masks, options: opts, smallestDotMm, softAssets };
+    renderPreflight(list, preflightRows(input), { sheet, assets, smallestDotMm }, actions);
+  };
+  void findSoftAssets(softCandidates(opened), browserSoftCheck, closed, (found) => {
+    softAssets = new Set(found);
+    draw();
+  });
+  return draw;
+}
+
+/**
+ * Opens the export dialog, with the remembered options or, when it opens again after a
+ * preflight fix, with `keep`.
+ */
+export function openExportDialog(deps: ExportDialogDeps, keep?: ExportOptions): void {
+  const { store, getPrefs, savePrefs } = deps;
   const dialog = byId<HTMLDialogElement>('export-dialog');
   const opened = store.get();
   const { sheet } = opened;
-  const opts: ExportOptions = {
+  const opts: ExportOptions = keep ?? {
     ...getPrefs().exportOptions,
     fileName: defaultFileName(sheet, new Date()),
   };
@@ -476,7 +578,9 @@ export function openExportDialog(
     infoNotice.textContent = [note, notesText(sheet, opts, hasVectors)].filter(Boolean).join(' ');
     extension.textContent = extensionText(opts, parts);
     options.byFormat();
+    drawPreflight?.();
   };
+  let drawPreflight: (() => void) | null = null;
   const context = { parts, preview: exportPreview(sheet) };
   const options = buildOptions(opts, refresh, context);
   const fileRow = optionRow('File name', el('div', { class: 'row' }, fileName, extension));
@@ -487,21 +591,18 @@ export function openExportDialog(
   const body = dialogBody(view, [...options.rows, testStrip, fileRow]);
   dialog.replaceChildren(body, el('div', { class: 'dialog-actions' }, cancelButton, exportButton));
   const ui: DialogParts = { dialog, progress, progressText, body, exportButton, cancelButton };
-  wireCancel(dialog, cancelButton, () => running);
+  const closed = wireCancel(dialog, cancelButton, () => running);
+  const reopen = (next: ExportOptions): void => {
+    dialog.close();
+    openExportDialog(deps, { ...next, fileName: fileName.value });
+  };
+  drawPreflight = mountPreflight(view.preflight, deps, opts, reopen, closed);
 
   exportButton.addEventListener('click', async () => {
     opts.fileName = safeFileName(fileName.value);
     const { fileName: _name, ...remembered } = opts;
     savePrefs({ ...getPrefs(), exportOptions: remembered });
-    progress.hidden = false;
-    progressText.hidden = false;
-    progress.removeAttribute('value');
-    progressText.textContent = 'Preparing…';
-    const showProgress = (done: number, total: number, stage: string): void => {
-      progress.max = total;
-      progress.value = done;
-      progressText.textContent = `${stage}: ${Math.round((done / total) * 100)}%`;
-    };
+    const showProgress = startProgress(progress, progressText);
     // One busy state from drawing the vectors to the finished file: Stop ends whichever runs.
     const drawing = new AbortController();
     let worker: RunningExport | null = null;

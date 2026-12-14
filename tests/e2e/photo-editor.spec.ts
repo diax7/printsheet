@@ -12,6 +12,7 @@ import {
   openApp,
   selectInList,
   state,
+  typeField,
 } from './helpers';
 import type { ImageAsset } from '@/model/types';
 import type { AppState } from '@/store/store';
@@ -1248,5 +1249,90 @@ test.describe('Erase on a touch phone', () => {
     await expect(page.locator('.pe')).toHaveCount(0);
     expect(Object.values(await edits(page)).every((e) => e === null)).toBe(true);
     expect(errors).toEqual([]);
+  });
+});
+
+/** Orange (the bordered logo) pixels across the stage's middle row, in CSS px. */
+async function orangeCssWidth(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.pe-canvas');
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return -1;
+    const row = ctx.getImageData(0, Math.floor(canvas.height / 2), canvas.width, 1).data;
+    let orange = 0;
+    for (let i = 0; i < row.length; i += 4) {
+      const [r = 0, g = 0, b = 255] = [row[i], row[i + 1], row[i + 2]];
+      orange += r > 200 && g > 100 && g < 230 && b < 128 ? 1 : 0;
+    }
+    return orange / (canvas.width / canvas.clientWidth);
+  });
+}
+
+test.describe('Print size', () => {
+  test('at a saved 4 px per mm a 50 mm design shows 200 CSS px wide', async ({ page }) => {
+    await page.addInitScript(() => localStorage.setItem('printsheet:screen:v1', '4'));
+    await openApp(page);
+    await addImages(page, ['bordered.png']);
+    await selectInList(page, 'bordered');
+    await typeField(page, '#insp-width', '5');
+    await page.locator('#inspector .pe-open').click();
+    await expect(page.locator('.pe-busy')).toBeHidden();
+    await page.getByRole('button', { name: 'White shirt' }).click();
+    await page.keyboard.press('Control+2');
+    await expect(page.locator('.pe .zoom-value')).toHaveText('Print size');
+    await expect.poll(() => orangeCssWidth(page)).toBeGreaterThan(197);
+    expect(await orangeCssWidth(page)).toBeLessThan(203);
+    // A zoom step leaves Print size.
+    await page.keyboard.press('Control+=');
+    await expect(page.locator('.pe .zoom-value')).toHaveText(/%$/);
+  });
+
+  test.describe('on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 } });
+
+    test('Print size asks for the card first; a card at 6.1 px per mm fits; Calibrate… shows it', async ({
+      page,
+    }) => {
+      await openApp(page);
+      await openEditor(page, 'bordered.png');
+      await page.locator('.pe .zoom-value').click();
+      await page.getByRole('menuitem', { name: 'Print size' }).click();
+      const dialog = page.locator('#calibrate-dialog');
+      await expect(dialog).toBeVisible();
+      // An iPhone's real scale: a bank card 53.98 mm wide is about 329.5 CSS px.
+      await dialog.locator('#calibrate-width').fill('329.5');
+      const card = await dialog.locator('.calibrate-card').boundingBox();
+      const box = await dialog.boundingBox();
+      expect(card?.width).toBeCloseTo(329.5, 0);
+      expect((card?.x ?? 0) + (card?.width ?? 0)).toBeLessThanOrEqual(
+        (box?.x ?? 0) + (box?.width ?? 0),
+      );
+      expect(await dialog.evaluate((d) => d.scrollWidth - d.clientWidth)).toBeLessThanOrEqual(0);
+      await dialog.getByRole('button', { name: 'Save' }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.locator('.pe .zoom-value')).toHaveText('Print size');
+      const saved = await page.evaluate(() => localStorage.getItem('printsheet:screen:v1'));
+      expect(Number(saved)).toBeCloseTo(329.5 / 53.98, 6);
+      await page.locator('.pe .zoom-value').click();
+      await page.getByRole('menuitem', { name: 'Calibrate…' }).click();
+      await expect(dialog.locator('#calibrate-width')).toHaveValue('329.5');
+      await dialog.getByRole('button', { name: 'Cancel' }).click();
+      await expect(dialog).toBeHidden();
+      await expect(page.locator('.pe')).toBeVisible();
+    });
+
+    test('Calibrate… keeps a card saved on a wider screen at its size', async ({ page }) => {
+      await page.addInitScript(() => localStorage.setItem('printsheet:screen:v1', '12'));
+      await openApp(page);
+      await openEditor(page, 'bordered.png');
+      await page.locator('.pe .zoom-value').click();
+      await page.getByRole('menuitem', { name: 'Calibrate…' }).click();
+      // 12 px per mm is a 647.76 px card, wider than this phone: the slider must not lower it.
+      const value = Number(await page.locator('#calibrate-width').inputValue());
+      expect(Math.abs(value - 12 * 53.98)).toBeLessThanOrEqual(0.5);
+      // Save without moving the card keeps the saved value exactly.
+      await page.locator('#calibrate-dialog').getByRole('button', { name: 'Save' }).click();
+      expect(await page.evaluate(() => localStorage.getItem('printsheet:screen:v1'))).toBe('12');
+    });
   });
 });
