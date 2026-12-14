@@ -132,6 +132,40 @@ async function softPixels(page: Page, assetId: string): Promise<number> {
   }, assetId);
 }
 
+/** How many pixels of the stage's middle row are white. */
+async function whiteOnMiddleRow(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const canvas = document.querySelector<HTMLCanvasElement>('.pe-canvas');
+    const ctx = canvas?.getContext('2d');
+    if (!canvas || !ctx) return -1;
+    const row = ctx.getImageData(0, Math.floor(canvas.height / 2), canvas.width, 1).data;
+    let white = 0;
+    for (let i = 0; i < row.length; i += 4)
+      white += row[i] === 255 && row[i + 1] === 255 && row[i + 2] === 255 ? 1 : 0;
+    return white;
+  });
+}
+
+/** The distinct RGBA values of an asset's pixels that are not clear. */
+async function inkedColours(page: Page, assetId: string): Promise<string[]> {
+  return page.evaluate(async (id) => {
+    const s = (window as unknown as { __printsheet: { state(): AppState } }).__printsheet.state();
+    const asset = s.assets.get(id);
+    if (!asset) return [];
+    const bitmap = await createImageBitmap(asset.blob);
+    const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return [];
+    ctx.drawImage(bitmap, 0, 0);
+    const data = ctx.getImageData(0, 0, bitmap.width, bitmap.height).data;
+    const seen = new Set<string>();
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3]) seen.add(Array.from(data.subarray(i, i + 4)).join(','));
+    }
+    return [...seen];
+  }, assetId);
+}
+
 /** The page point over the first stage pixel along the middle row near `colour`. */
 async function stagePointWhere(
   page: Page,
@@ -909,6 +943,276 @@ for (const size of [
       expect(await softPixels(page, after?.assetId ?? '')).toBe(0);
       expect(after?.widthMm ?? 0).toBeGreaterThan(0);
       expect(errors).toEqual([]);
+    });
+
+    test('Recolour makes the logo one colour with its alpha kept; History edits it', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'bordered.png');
+      await page.locator('.pe-tool-btn[data-tool="recolour"]').click();
+      await page.locator('.pe-tool-body').getByRole('radio', { name: 'Black' }).click();
+      await expect.poll(() => imagePixel(page, 0.5, 0.5)).toEqual([0, 0, 0, 255]);
+      await shot(page, `${size.name}-recolour`);
+      await page.locator('.pe-apply').click();
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await page.getByRole('button', { name: /^Edit Recolour/ }).click();
+      await expect(page.locator('.pe-tool-title')).toHaveText('Edit Recolour');
+      await page.locator('.pe-tool-body').getByRole('radio', { name: 'Invert' }).click();
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      const recipe = (await edits(page))[after?.assetId ?? ''];
+      expect(recipe?.steps).toMatchObject([{ tool: 'recolour', mode: 'invert' }]);
+      // Orange (250, 180, 0) inverted, every pixel still solid.
+      expect(await inkedColours(page, after?.assetId ?? '')).toEqual(['5,75,255,255']);
+      expect(errors).toEqual([]);
+    });
+
+    test('Outline: 2 mm of white grows the design 2 mm each side and keeps the art in place', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'bordered.png');
+      const before = (await designs(page))[0];
+      await page.getByRole('button', { name: 'Black shirt' }).click();
+      await expect.poll(() => whiteOnMiddleRow(page)).toBe(0);
+      await page.locator('.pe-tool-btn[data-tool="outline"]').click();
+      await expect(
+        page.locator('.pe-tool-body').getByRole('radio', { name: 'Medium' }),
+      ).toHaveAttribute('aria-checked', 'true');
+      // The outline shows on the preview: the middle row of the stage gains white pixels.
+      await expect.poll(() => whiteOnMiddleRow(page)).toBeGreaterThan(4);
+      await shot(page, `${size.name}-outline`);
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      expect(Math.abs((after?.widthMm ?? 0) - (before?.widthMm ?? 0) - 4)).toBeLessThan(0.2);
+      expect(Math.abs((after?.heightMm ?? 0) - (before?.heightMm ?? 0) - 4)).toBeLessThan(0.2);
+      expect(Math.abs((after?.xMm ?? 0) - (before?.xMm ?? 0))).toBeLessThan(0.05);
+      expect(Math.abs((after?.yMm ?? 0) - (before?.yMm ?? 0))).toBeLessThan(0.05);
+      const recipe = (await edits(page))[after?.assetId ?? ''];
+      expect(recipe?.steps).toMatchObject([{ tool: 'outline', colour: '#ffffff' }]);
+      // Only the outline's white and the logo's orange, each solid.
+      expect((await inkedColours(page, after?.assetId ?? '')).toSorted()).toEqual([
+        '250,180,0,255',
+        '255,255,255,255',
+      ]);
+      expect(errors).toEqual([]);
+    });
+
+    test('Filters: a thumbnail applies; Grunge is its own step and opens from History', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'bordered.png');
+      await page.locator('.pe-tool-btn[data-tool="filter"]').click();
+      const thumbs = page.locator('.pe-filters .pe-look');
+      await expect(thumbs).toHaveText(['Grayscale', 'Posterize', 'Threshold', 'Duotone', 'Grunge']);
+      await expect
+        .poll(() =>
+          thumbs
+            .locator('canvas')
+            .evaluateAll((c) => (c as HTMLCanvasElement[]).map((x) => x.width > 1)),
+        )
+        .toEqual([true, true, true, true, true]);
+      await thumbs.filter({ hasText: 'Threshold' }).click();
+      await page.locator('#pe-filter-strength').fill('100');
+      await page.locator('#pe-filter-strength').dispatchEvent('change');
+      await expect.poll(() => imagePixel(page, 0.5, 0.5)).toEqual([255, 255, 255, 255]);
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-tool-btn[data-tool="filter"]').click();
+      await thumbs.filter({ hasText: 'Grunge' }).click();
+      await shot(page, `${size.name}-grunge`);
+      await page.locator('.pe-apply').click();
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await expect(page.locator('.pe-step-pick')).toHaveText(['Grunge', 'Threshold', 'Original']);
+      await page.getByRole('button', { name: /^Edit Grunge/ }).click();
+      await expect(page.locator('.pe-tool-title')).toHaveText('Edit Filters');
+      await expect(thumbs.filter({ hasText: 'Grunge' })).toHaveAttribute('aria-checked', 'true');
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      const recipe = (await edits(page))[after?.assetId ?? ''];
+      expect(recipe?.steps).toMatchObject([
+        { tool: 'filter', filter: 'threshold', level: 128, strength: 100 },
+        { tool: 'grunge', amount: 40 },
+      ]);
+      // Hard holes: what is left is solid white, never a fade.
+      expect(await inkedColours(page, after?.assetId ?? '')).toEqual(['255,255,255,255']);
+      expect(errors).toEqual([]);
+    });
+
+    test('Upscale 2x doubles the pixels at the same printed size and place; Remove undoes it', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'bordered.png');
+      await expect(page.locator('.pe')).toHaveAttribute('data-engine', 'worker');
+      const before = (await designs(page))[0];
+      const originalAsset = before?.assetId ?? '';
+      await page.locator('.pe-tool-btn[data-tool="upscale"]').click();
+      const readouts = page.locator('.pe-tool-body .pe-readout');
+      await expect(readouts.nth(0)).toHaveText(/^Now: 600 × 300 px · /);
+      await expect(readouts.nth(1)).toHaveText(/^After: 1200 × 600 px · /);
+      await shot(page, `${size.name}-upscale`);
+      await page.locator('.pe-apply').click();
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await expect(page.locator('.pe-step-upscale')).toContainText('Upscale 2x');
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      // An upscale alone is a change: closing asks first.
+      await page.locator('.pe-top .icon-btn[aria-label^="Close"]').click();
+      await expect(page.locator('#confirm-dialog')).toContainText('Discard 1 change?');
+      await page.locator('#confirm-dialog button', { hasText: 'Keep editing' }).click();
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      const mmPerPx = (before?.widthMm ?? 0) / 600;
+      expect(Math.abs((after?.widthMm ?? 0) - (before?.widthMm ?? 0))).toBeLessThan(mmPerPx);
+      expect(Math.abs((after?.heightMm ?? 0) - (before?.heightMm ?? 0))).toBeLessThan(mmPerPx);
+      expect(Math.abs((after?.xMm ?? 0) - (before?.xMm ?? 0))).toBeLessThan(mmPerPx);
+      expect(Math.abs((after?.yMm ?? 0) - (before?.yMm ?? 0))).toBeLessThan(mmPerPx);
+      const recipe = (await edits(page))[after?.assetId ?? ''];
+      expect(recipe).toMatchObject({ steps: [], upscale: 2 });
+      const assetPx = (id: string): Promise<number[]> =>
+        page.evaluate((assetId) => {
+          const s = (
+            window as unknown as { __printsheet: { state(): AppState } }
+          ).__printsheet.state();
+          const a = s.assets.get(assetId);
+          return a ? [a.widthPx, a.heightPx] : [];
+        }, id);
+      const [w = 0, h = 0] = await assetPx(after?.assetId ?? '');
+      expect(w).toBeGreaterThanOrEqual(1200);
+      expect(w).toBeLessThanOrEqual(1202);
+      expect(h).toBeGreaterThanOrEqual(600);
+      expect(h).toBeLessThanOrEqual(602);
+      // Reopened, the upscale is still set; Remove takes it off and Done brings back the original.
+      await reopen(page);
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await page.getByRole('button', { name: 'Remove upscale' }).click();
+      await expect(page.locator('.pe-step-upscale')).toHaveCount(0);
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const restored = (await designs(page))[0];
+      expect(restored?.assetId).toBe(originalAsset);
+      expect(restored?.widthMm).toBeCloseTo(before?.widthMm ?? 0, 6);
+      expect(restored?.xMm).toBeCloseTo(before?.xMm ?? 0, 6);
+      expect(errors).toEqual([]);
+    });
+
+    test('a reload mid-edit keeps an applied upscale', async ({ page }) => {
+      await openApp(page);
+      await openEditor(page, 'bordered.png');
+      await page.locator('.pe-tool-btn[data-tool="upscale"]').click();
+      await page.locator('.pe-apply').click();
+      // The session is saved half a second after the last change.
+      await page.waitForTimeout(800);
+      await page.reload();
+      await page.waitForSelector('body[data-ready="true"]');
+      await page
+        .locator('.toast', { hasText: 'Continue editing "bordered"?' })
+        .getByRole('button', { name: 'Continue' })
+        .click();
+      await expect(page.locator('.pe')).toBeVisible();
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await expect(page.locator('.pe-step-upscale')).toContainText('Upscale 2x');
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      expect((await edits(page))[after?.assetId ?? '']).toMatchObject({ steps: [], upscale: 2 });
+    });
+
+    test('a worker that dies at Done shows the error and keeps the edit to continue', async ({
+      page,
+    }) => {
+      // The engine worker fails the moment it is asked to finish, as an out-of-memory kill would.
+      await page.addInitScript(() => {
+        const Real = window.Worker;
+        window.Worker = class extends Real {
+          override postMessage(message: unknown, transfer?: unknown): void {
+            if ((message as { type?: string }).type === 'finish') {
+              this.dispatchEvent(new ErrorEvent('error', { message: 'out of memory' }));
+              return;
+            }
+            super.postMessage(message, transfer as Transferable[]);
+          }
+        };
+      });
+      await openApp(page);
+      await openEditor(page, 'bordered.png');
+      await expect(page.locator('.pe')).toHaveAttribute('data-engine', 'worker');
+      await page.locator('.pe-tool-btn[data-tool="upscale"]').click();
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await expect(
+        page.locator('.toast', { hasText: 'The editor stopped: out of memory' }),
+      ).toBeVisible();
+      await expect(page.locator('.pe')).toBeVisible();
+      await expect(page.locator('.pe-done')).toBeEnabled();
+      await page.waitForTimeout(800);
+      await page.reload();
+      await page.waitForSelector('body[data-ready="true"]');
+      await page
+        .locator('.toast', { hasText: 'Continue editing "bordered"?' })
+        .getByRole('button', { name: 'Continue' })
+        .click();
+      await expect(page.locator('.pe')).toBeVisible();
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await expect(page.locator('.pe-step-upscale')).toContainText('Upscale 2x');
+    });
+
+    test('a reopened upscaled design still gets a 2 mm outline', async ({ page }) => {
+      await openApp(page);
+      await openEditor(page, 'bordered.png');
+      await page.locator('.pe-tool-btn[data-tool="upscale"]').click();
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const before = (await designs(page))[0];
+      await reopen(page);
+      await page.locator('.pe-tool-btn[data-tool="outline"]').click();
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      expect(Math.abs((after?.widthMm ?? 0) - (before?.widthMm ?? 0) - 4)).toBeLessThan(0.2);
+      const recipe = (await edits(page))[after?.assetId ?? ''];
+      expect(recipe).toMatchObject({ steps: [{ tool: 'outline' }], upscale: 2 });
+    });
+
+    test('Upscale refuses a design that would pass the size limits', async ({ page }) => {
+      await openApp(page);
+      await openEditor(page, 'large-8000.png');
+      await page.locator('.pe-tool-btn[data-tool="upscale"]').click();
+      // 8000 × 8000 doubled is 256 MP, past the 100 MP a design may have.
+      await expect(page.locator('.pe-tool-body .pe-refusal')).toHaveText(
+        'Too large: 16000 × 16000 px. The most is 16384 px a side and 100 MP.',
+      );
+      await expect(page.locator('.pe-apply')).toBeDisabled();
+      await page.locator('.pe-tool-body').getByRole('checkbox', { name: 'Upscale 2x' }).uncheck();
+      await expect(page.locator('.pe-tool-body .pe-refusal')).toBeHidden();
+    });
+
+    test('Upscale names the fix when only a cleared margin is too large', async ({ page }) => {
+      await openApp(page);
+      await openEditor(page, 'padded-6000.png');
+      await page.locator('.pe-tool-btn[data-tool="background"]').click();
+      await expect(page.locator('.pe-hex')).toHaveValue('#ffffff');
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-tool-btn[data-tool="upscale"]').click();
+      // 12000 × 12000 is past 100 MP; the 4000 px art left doubled is 64 MP.
+      await expect(page.locator('.pe-tool-body .pe-refusal')).toHaveText(
+        'Too large: 12000 × 12000 px. The most is 16384 px a side and 100 MP. Crop the clear margin first.',
+      );
+      await expect(page.locator('.pe-apply')).toBeDisabled();
     });
   });
 }

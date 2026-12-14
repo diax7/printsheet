@@ -12,7 +12,7 @@ import type { EditStep, Rgba, StepResult } from '@/photo/types';
 export type EngineRequest =
   | { type: 'load'; root: Rgba }
   | { type: 'preview'; steps: EditStep[]; quality: PreviewQuality; dots?: PreviewDots }
-  | { type: 'finish'; steps: EditStep[] }
+  | { type: 'finish'; steps: EditStep[]; upscale: 1 | 2 }
   | { type: 'count'; steps: EditStep[] }
   | { type: 'fixes'; steps: EditStep[]; facts: FixFacts };
 
@@ -33,8 +33,11 @@ export interface EditorWorker {
   softCount(steps: readonly EditStep[]): Promise<SoftCount>;
   /** What Fix for print proposes for the recipe, read at full size. */
   fixes(steps: readonly EditStep[], facts: FixFacts): Promise<Fix[]>;
-  /** The recipe at full size, trimmed, masked and encoded as PNG, ready for the sheet. */
-  finish(steps: readonly EditStep[]): Promise<Finished>;
+  /**
+   * The recipe at full size (then upscaled when `upscale` is 2), trimmed, masked and encoded as
+   * PNG, ready for the sheet.
+   */
+  finish(steps: readonly EditStep[], upscale?: 1 | 2): Promise<Finished>;
   close(): void;
   /** True when the engine runs on the main thread. */
   readonly onMainThread: boolean;
@@ -80,7 +83,7 @@ function mainThreadSend(): Send {
     if (request.type === 'fixes') return engine.fixes(request.steps, request.facts);
     return request.type === 'preview'
       ? engine.preview(request.steps, request.quality, request.dots)
-      : engine.finish(request.steps);
+      : engine.finish(request.steps, request.upscale);
   };
 }
 
@@ -165,8 +168,10 @@ export async function openSession(root: Rgba): Promise<EditorWorker> {
     softCount: (steps) => send({ type: 'count', steps: [...steps] }, []) as Promise<SoftCount>,
     fixes: (steps, facts) =>
       send({ type: 'fixes', steps: [...steps], facts }, []) as Promise<Fix[]>,
-    finish: (steps) =>
-      send({ type: 'finish', steps: [...steps] }, []) as ReturnType<EditorWorker['finish']>,
+    finish: (steps, upscale = 1) =>
+      send({ type: 'finish', steps: [...steps], upscale }, []) as ReturnType<
+        EditorWorker['finish']
+      >,
     close: () => running?.terminate(),
   };
 }

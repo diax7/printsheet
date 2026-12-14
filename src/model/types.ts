@@ -40,6 +40,11 @@ export interface ImageEdit {
   steps: EditStep[];
   trim: PixelRect;
   fromVector?: string;
+  /**
+   * Upscale 2x: a setting beside the recipe, not a step. Done replays the steps at the root's
+   * size and upscales the result last; `trim` is then in the upscaled result.
+   */
+  upscale?: 2;
 }
 
 /** A region as fractions (0 to 1) of a whole page. */

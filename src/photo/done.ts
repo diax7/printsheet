@@ -17,8 +17,10 @@ export interface DoneInput {
   designIds: readonly string[];
   root: ImageAsset;
   steps: readonly EditStep[];
-  /** The engine's result; null for an empty recipe (Back to original). */
+  /** The engine's result; null for an empty recipe with no upscale (Back to original). */
   finished: Finished | null;
+  /** Upscale 2x, applied by the engine after the steps; `finished.trim` is then upscaled. */
+  upscale?: 2;
 }
 
 export interface DoneOutput {
@@ -30,11 +32,12 @@ export interface DoneOutput {
 
 /** The image made by an edit. Its id hashes its pixels and its recipe. */
 async function editedAsset(
-  input: Pick<DoneInput, 'root' | 'steps'>,
+  input: Pick<DoneInput, 'root' | 'steps' | 'upscale'>,
   finished: Finished,
 ): Promise<ImageAsset> {
   const { root, steps } = input;
   const edit: ImageEdit = { originalId: root.id, steps: [...steps], trim: finished.trim };
+  if (input.upscale) edit.upscale = input.upscale;
   const key = new Blob([finished.hash, '\n', JSON.stringify(edit)]);
   return {
     id: `img-${await sha256(key)}`,
@@ -76,7 +79,7 @@ export function moveOnto(
 
 /** The new image of an edit and its shape mask; null for an empty recipe. */
 export async function editedImage(
-  input: Pick<DoneInput, 'root' | 'steps' | 'finished'>,
+  input: Pick<DoneInput, 'root' | 'steps' | 'finished' | 'upscale'>,
 ): Promise<{ asset: ImageAsset; mask: ShapeMask } | null> {
   const { finished } = input;
   if (!finished) return null;

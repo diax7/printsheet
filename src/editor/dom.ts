@@ -51,6 +51,11 @@ const PATHS: Record<string, string> = {
   eyedropper: 'M15 4l5 5-2 2-5-5zM14 7l-9 9v4h4l9-9',
   erase: 'M16 3l5 5-11 11H5l-2-2 11-11zM9 19h12M10 9l5 5',
   fix: 'M4 20 15 9M15 3v3M15 12v3M9 6h3M18 6h3M17 4l1.5-1.5M12.5 8.5 11 10',
+  outline:
+    'M12 5c4 0 7 3 7 7s-3 7-7 7-7-3-7-7 3-7 7-7zM12 2c5.5 0 10 4.5 10 10s-4.5 10-10 10S2 17.5 2 12 6.5 2 12 2z',
+  upscale: 'M4 13h7v7H4zM13 11l7-7M15 4h5v5',
+  recolour: 'M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11zM9 15a3 3 0 0 0 3 3',
+  filter: 'M9 4a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM15 10a5 5 0 1 0 0 10 5 5 0 0 0 0-10z',
 };
 
 /** An inline SVG icon (stroke style). Unknown names render nothing. */

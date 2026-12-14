@@ -21,6 +21,7 @@ import {
   MIN_SIZE_MM,
   type FileFormat,
   type ImageAsset,
+  type ImageEdit,
   type Sheet,
   type VectorSource,
 } from '@/model/types';
@@ -34,10 +35,11 @@ export const PROJECT_MAGIC = 'PSHEET01';
  * Version 4 marks photo edits, whose originals older copies would drop when they clean up.
  * Version 5 marks halftoned designs: a version 4 copy reads designs field by field, so it would
  * open the file without a word and print the soft parts as haze.
- * Version 6 marks the clean-up steps and version 7 the brush, tapped area and specks: an older copy
+ * Version 6 marks the clean-up steps, version 7 the brush, tapped area and specks, and version 8
+ * the colour and shape tools and the upscale: an older copy
  * refuses a step tool it does not know, so it says the file is newer instead.
  */
-export const PROJECT_VERSION = 7;
+export const PROJECT_VERSION = 8;
 
 /** The photo edit steps version 6 added; a version 5 build would refuse their tools. */
 const CLEAN_UP_TOOLS: ReadonlySet<string> = new Set([
@@ -50,21 +52,35 @@ const CLEAN_UP_TOOLS: ReadonlySet<string> = new Set([
 /** The steps version 7 added; a version 6 build would refuse them. */
 const BRUSH_TOOLS: ReadonlySet<string> = new Set(['brush', 'area', 'specks']);
 
+/** The steps version 8 added; a version 7 build would refuse them. */
+const COLOUR_SHAPE_TOOLS: ReadonlySet<string> = new Set([
+  'recolour',
+  'filter',
+  'grunge',
+  'outline',
+]);
+
 /**
- * The lowest version that holds this sheet: 7 with a brush stroke, a tapped area or specks, 6 with a
- * clean-up step, 5 with a halftone, 4 with a
+ * The lowest version that holds this sheet: 8 with a colour or shape step or an upscale, 7 with
+ * a brush stroke, a tapped area or specks, 6 with a clean-up step, 5 with a halftone, 4 with a
  * photo edit, 3 with a vector design, 2 for a split job, else 1.
  */
 export function formatVersion(sheet: Sheet, assets: ReadonlyMap<string, ImageAsset>): number {
-  const edits = sheet.designs.map((d) => assets.get(d.assetId)?.edit?.steps ?? []);
-  const uses = (tools: ReadonlySet<string>): boolean =>
-    edits.some((steps) => steps.some((s) => tools.has(s.tool)));
-  if (uses(BRUSH_TOOLS)) return 7;
-  if (uses(CLEAN_UP_TOOLS)) return 6;
+  const version = editVersion(sheet.designs.map((d) => assets.get(d.assetId)?.edit));
+  if (version) return version;
   if (sheet.designs.some((d) => d.halftone)) return 5;
   if (sheet.designs.some((d) => assets.get(d.assetId)?.edit)) return 4;
   if (sheet.designs.some((d) => assets.get(d.assetId)?.vector)) return 3;
   return sheet.settings.layout === 'split' ? 2 : 1;
+}
+
+/** 8, 7 or 6 when one of the edits needs that version (see `formatVersion`), else 0. */
+function editVersion(edits: ReadonlyArray<ImageEdit | undefined>): number {
+  const uses = (tools: ReadonlySet<string>): boolean =>
+    edits.some((edit) => edit?.steps.some((s) => tools.has(s.tool)));
+  if (edits.some((edit) => edit?.upscale) || uses(COLOUR_SHAPE_TOOLS)) return 8;
+  if (uses(BRUSH_TOOLS)) return 7;
+  return uses(CLEAN_UP_TOOLS) ? 6 : 0;
 }
 export const PROJECT_EXTENSION = '.printsheet';
 const MAX_HEADER_BYTES = 64 * 1024 * 1024;

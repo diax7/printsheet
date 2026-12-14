@@ -15,6 +15,8 @@ export interface ToolContext {
   /** The step being edited from History, if any (its settings fill the controls). */
   readonly editing: EditStep | null;
   readonly rootSize: Size;
+  /** The design's print size of one root-original pixel, in mm. */
+  readonly mmPerRootPx: number;
   readonly stage: StageView;
   /** The controls changed: show the pending step live. `draft` while a control moves. */
   requestPreview(draft?: boolean): void;
@@ -24,6 +26,8 @@ export interface ToolContext {
   commit(steps: EditStep[], label: string): void;
   /** The design's halftone as the edit stands, or null for none. */
   readonly halftone: HalftoneSettings | null;
+  /** The edit's upscale as it stands: 1 for none, 2 for Upscale 2x. */
+  readonly upscale: 1 | 2;
   /** `before` on the small copy without dots, for a tool's own thumbnails. */
   plain(): Promise<StepResult>;
   /** Soft and inked pixels of `before` at full size (the small copy would show false ones). */
@@ -57,12 +61,16 @@ export interface ToolPanel {
    * enters the recipe.
    */
   halftone?(): HalftoneSettings | null;
+  /** Only the Upscale tool has this: the upscale it applies, a setting like the halftone. */
+  upscale?(): 1 | 2;
 }
 
 export interface Tool {
   id: string;
   label: string;
   icon: string;
+  /** Other step tools this tool opens from History (Filters edits grunge steps too). */
+  edits?: readonly string[];
   /** Single-letter key that opens it on a computer. */
   key: string;
   /** False when one finger must not pan the photo while it is open (it drags on the photo). */

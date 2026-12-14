@@ -25,7 +25,7 @@ describe('the photo edit recipe', () => {
     expect(parse({ originalId: 'root', steps, trim })).toEqual({ originalId: 'root', steps, trim });
     const broken: Array<[unknown, RegExp]> = [
       [{ id: 'x', tool: 'blur' }, /step 1 .*tool/],
-      [{ id: 'x', tool: 'crop', rect: { x: 300, y: 0, w: 101, h: 10 } }, /step 1 \(crop\)/],
+      [{ id: 'x', tool: 'crop', rect: { x: 300, y: 0, w: 16485, h: 10 } }, /step 1 \(crop\)/],
       [{ id: 'x', tool: 'crop', rect: { x: 0, y: 0, w: 0, h: 10 } }, /step 1 \(crop\)/],
       [
         { id: 'x', tool: 'adjust', brightness: 101, contrast: 0, saturation: 0 },
@@ -63,11 +63,12 @@ describe('the photo edit recipe', () => {
       { ...brush, points: [] },
       { ...brush, points: [1, 2, 3] },
       { ...brush, points: [1.5, 2] },
-      { ...brush, points: [-13, 0] },
-      { ...brush, points: [0, 313] },
+      // Past the size limit beyond the root (16384 px plus the radius).
+      { ...brush, points: [-16397, 0] },
+      { ...brush, points: [0, 300 + 16397] },
       { ...brush, points: Array.from({ length: 8002 }, () => 1) },
       { ...area, colour: 'white' },
-      { ...area, x: 401 },
+      { ...area, x: 400 + 16385 },
       { ...area, tolerance: 101 },
       { ...area, reach: 0 },
       { ...area, reach: 65 },
@@ -96,6 +97,141 @@ describe('the photo edit recipe', () => {
         parse({ originalId: 'root', steps: [step], trim: { x: 0, y: 0, w: 400, h: 300 } }),
       ).toThrow(/step 1/);
     }
+  });
+
+  it('recolour and filter steps keep their values and refuse broken ones', () => {
+    const colourSteps: EditStep[] = [
+      { id: 'r1', tool: 'recolour', mode: 'colour', colour: '#ffffff' },
+      { id: 'r2', tool: 'recolour', mode: 'invert', colour: '#000000' },
+      {
+        id: 'f1',
+        tool: 'filter',
+        filter: 'posterize',
+        strength: 80,
+        level: 8,
+        dark: '#000000',
+        light: '#ffffff',
+      },
+      {
+        id: 'f2',
+        tool: 'filter',
+        filter: 'threshold',
+        strength: 100,
+        level: 254,
+        dark: '#000000',
+        light: '#ffffff',
+      },
+    ];
+    const kept = { originalId: 'root', steps: colourSteps, trim: { x: 0, y: 0, w: 400, h: 300 } };
+    expect(parse(kept)).toEqual(kept);
+    const recolour = colourSteps[0] as Extract<EditStep, { tool: 'recolour' }>;
+    const filter = colourSteps[2] as Extract<EditStep, { tool: 'filter' }>;
+    const broken: unknown[] = [
+      { ...recolour, mode: 'tint' },
+      { ...recolour, colour: 'red' },
+      { ...filter, filter: 'sepia' },
+      { ...filter, level: 9 },
+      { ...filter, level: 1 },
+      { ...filter, filter: 'threshold', level: 255 },
+      { ...filter, strength: 101 },
+      { ...filter, dark: '#000' },
+    ];
+    for (const step of broken) {
+      expect(() =>
+        parse({ originalId: 'root', steps: [step], trim: { x: 0, y: 0, w: 400, h: 300 } }),
+      ).toThrow(/step 1/);
+    }
+  });
+
+  it('a grunge step keeps its values and refuses broken ones', () => {
+    const step = { id: 'g1', tool: 'grunge', amount: 40, cell: 12, seed: 2 ** 31 - 1 } as const;
+    const kept = { originalId: 'root', steps: [step], trim: { x: 0, y: 0, w: 400, h: 300 } };
+    expect(parse(kept)).toEqual(kept);
+    const broken: unknown[] = [
+      { ...step, amount: 0 },
+      { ...step, amount: 101 },
+      { ...step, cell: 0 },
+      { ...step, cell: 4001 },
+      { ...step, seed: -1 },
+      { ...step, seed: 1.5 },
+      { ...step, seed: 2 ** 31 },
+    ];
+    for (const bad of broken) {
+      expect(() =>
+        parse({ originalId: 'root', steps: [bad], trim: { x: 0, y: 0, w: 400, h: 300 } }),
+      ).toThrow(/step 1/);
+    }
+  });
+
+  it('an outline keeps its values; crops, strokes and taps may reach past the root', () => {
+    const outline = {
+      id: 'o',
+      tool: 'outline',
+      width: 20,
+      colour: '#ffffff',
+      minArea: 7.2,
+    } as const;
+    const box = { x: 0, y: 0, w: 440, h: 340 };
+    expect(parse({ originalId: 'root', steps: [outline], trim: box })).toMatchObject({
+      steps: [outline],
+      trim: box,
+    });
+    for (const bad of [
+      { ...outline, width: 0 },
+      { ...outline, width: 4001 },
+      { ...outline, width: 1.5 },
+      { ...outline, colour: 'white' },
+      { ...outline, minArea: -1 },
+    ]) {
+      expect(() => parse({ originalId: 'root', steps: [bad], trim: box })).toThrow(/step 1/);
+    }
+    const reach: unknown[] = [
+      { id: 'c', tool: 'crop', rect: { x: -20, y: -20, w: 440, h: 340 } },
+      { id: 'b', tool: 'brush', mode: 'erase', radius: 2, points: [-22, 321] },
+      { id: 'a', tool: 'area', x: -20, y: 320, colour: '#ffffff', tolerance: 10, reach: 4 },
+    ];
+    for (const step of reach) {
+      expect(() =>
+        parse({ originalId: 'root', steps: [outline, step], trim: { x: 0, y: 0, w: 1, h: 1 } }),
+      ).not.toThrow();
+    }
+    // Outline, erase in its margin, then remove the outline: the saved recipe still loads.
+    const erased = { originalId: 'root', steps: [reach[1]], trim: { x: 0, y: 0, w: 1, h: 1 } };
+    expect(parse(erased)).toMatchObject({ steps: [reach[1]] });
+    // A crop wholly outside the frame keeps nothing, and a point past the size limit is refused.
+    const outside = { id: 'c', tool: 'crop', rect: { x: -30, y: 0, w: 10, h: 10 } };
+    expect(() =>
+      parse({ originalId: 'root', steps: [outline, outside], trim: { x: 0, y: 0, w: 1, h: 1 } }),
+    ).toThrow(/leave nothing/);
+    const far = { id: 'b', tool: 'brush', mode: 'erase', radius: 2, points: [-16387, 0] };
+    expect(() =>
+      parse({ originalId: 'root', steps: [far], trim: { x: 0, y: 0, w: 1, h: 1 } }),
+    ).toThrow(/step 1 \(brush\)/);
+    const huge = { ...outline, width: 4000 };
+    expect(() =>
+      parse({ originalId: 'root', steps: [huge, { ...huge, id: 'p' }], trim: box }),
+    ).toThrow(/Too large/);
+  });
+
+  it('an upscale is 2 or absent; the trim is checked in the upscaled result', () => {
+    const up = { originalId: 'root', steps, trim: { x: 0, y: 0, w: 600, h: 400 }, upscale: 2 };
+    expect(parse(up)).toEqual(up);
+    for (const upscale of [1, 3, '2', null])
+      expect(() => parse({ ...up, upscale })).toThrow(/upscale/);
+    expect(() => parse({ ...up, trim: { x: 0, y: 0, w: 601, h: 400 } })).toThrow(/trim width/);
+    // Without the upscale the same trim is too wide.
+    expect(() => parse({ ...up, upscale: undefined })).toThrow(/trim width/);
+    // 400 × 300 turned by the steps into 300 × 200; a 10000 × 9000 px root doubled is too large.
+    const bigRoots: EditRoots = new Map([
+      ['big', { widthPx: 10000, heightPx: 9000, edited: false, vector: false }],
+    ]);
+    expect(() =>
+      parseImageEdit(
+        { originalId: 'big', steps: [], trim: { x: 0, y: 0, w: 1, h: 1 }, upscale: 2 },
+        'self',
+        bigRoots,
+      ),
+    ).toThrow(/Too large: 20000 × 18000 px/);
   });
 
   it('the trim box must lie inside the result of the steps', () => {

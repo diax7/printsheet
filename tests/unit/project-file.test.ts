@@ -420,6 +420,41 @@ describe('project file with photo edits', () => {
     expect(await versionOf(await serializeProject(sheet, specked))).toBe(7);
   });
 
+  it('a colour step writes version 8', async () => {
+    const recoloured = new Map(withEdit);
+    const step: EditStep = { id: 'r1', tool: 'recolour', mode: 'invert', colour: '#000000' };
+    recoloured.set('a1', { ...edited, edit: { ...edited.edit!, steps: [step] } });
+    const file = await serializeProject(sheet, recoloured);
+    expect(await versionOf(file)).toBe(8);
+    expect((await parseProject(file)).assets.get('a1')?.edit?.steps).toEqual([step]);
+    const grunged = new Map(withEdit);
+    const grunge: EditStep = { id: 'g1', tool: 'grunge', amount: 30, cell: 10, seed: 4 };
+    grunged.set('a1', { ...edited, edit: { ...edited.edit!, steps: [grunge] } });
+    expect(await versionOf(await serializeProject(sheet, grunged))).toBe(8);
+    const outlined = new Map(withEdit);
+    const outline: EditStep = {
+      id: 'o1',
+      tool: 'outline',
+      width: 4,
+      colour: '#ffffff',
+      minArea: 2,
+    };
+    outlined.set('a1', { ...edited, edit: { ...edited.edit!, steps: [outline] } });
+    expect(await versionOf(await serializeProject(sheet, outlined))).toBe(8);
+    // An upscale alone, with no step, still needs version 8; it loads back as it was.
+    const upscaled = new Map(withEdit);
+    const twice = {
+      ...edited.edit!,
+      steps: [],
+      upscale: 2 as const,
+      trim: { x: 0, y: 0, w: 2, h: 2 },
+    };
+    upscaled.set('a1', { ...edited, edit: twice });
+    const saved = await serializeProject(sheet, upscaled);
+    expect(await versionOf(saved)).toBe(8);
+    expect((await parseProject(saved)).assets.get('a1')?.edit).toMatchObject({ upscale: 2 });
+  });
+
   it('a sheet without edits still writes version 1, 2 or 3 as before', async () => {
     expect(await versionOf(await serializeProject(sheet, assets))).toBe(1);
     const split = { ...sheet, settings: { ...sheet.settings, layout: 'split' as const } };

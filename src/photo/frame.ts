@@ -3,6 +3,7 @@
  * shows (`region`, in root pixels) and how it is turned and mirrored (`orientation`). Replay and
  * Done both walk the steps through here, so the pixels and the frame can never disagree.
  */
+import { MAX_IMPORT_AREA, MAX_IMPORT_SIDE } from '@/image/limits';
 import type { EditStep, PixelRect } from '@/photo/types';
 
 /**
@@ -77,10 +78,16 @@ export function startFrame(root: Size): Frame {
   return { region: { x: 0, y: 0, w: root.w, h: root.h }, orientation: IDENTITY };
 }
 
-/** The frame after one more step (adjust steps leave it as it is). */
+/** The frame after one more step (pixel steps leave it as it is). */
 export function stepFrame(frame: Frame, step: EditStep): Frame {
   if (step.tool === 'turn') {
     return { ...frame, orientation: multiply(turnMatrix(step), frame.orientation) };
+  }
+  if (step.tool === 'outline') {
+    // The outline grows the region on every side, past the root's edge if need be.
+    const { x, y, w, h } = frame.region;
+    const d = step.width;
+    return { ...frame, region: { x: x - d, y: y - d, w: w + 2 * d, h: h + 2 * d } };
   }
   if (step.tool !== 'crop') return frame;
   const { region } = frame;
@@ -104,18 +111,46 @@ export function frameSize(frame: Frame): Size {
   return swapsAxes(frame.orientation) ? { w: h, h: w } : { w, h };
 }
 
-/** Where a recipe's result sits in the root original, and its size, without replaying pixels. */
+/** Why an image of `size` cannot be made (past the side or area limit), or null. */
+export function sizeProblem(size: Size): string | null {
+  const { w, h } = size;
+  if (w <= MAX_IMPORT_SIDE && h <= MAX_IMPORT_SIDE && w * h <= MAX_IMPORT_AREA) return null;
+  const mp = MAX_IMPORT_AREA / 1_000_000;
+  return `Too large: ${w} × ${h} px. The most is ${MAX_IMPORT_SIDE} px a side and ${mp} MP.`;
+}
+
+/**
+ * Why the edit would make an image past the limits, or null: at an outline (it grows the image,
+ * and a crop after it does not undo the memory it took), or at the end, times the upscale.
+ */
+export function recipeProblem(steps: readonly EditStep[], root: Size, upscale = 1): string | null {
+  let frame = startFrame(root);
+  for (const step of steps) {
+    frame = stepFrame(frame, step);
+    const problem = step.tool === 'outline' ? sizeProblem(frameSize(frame)) : null;
+    if (problem) return problem;
+  }
+  const { w, h } = frameSize(frame);
+  return upscale === 1 ? null : sizeProblem({ w: w * upscale, h: h * upscale });
+}
+
+/**
+ * Where a recipe's result sits in the root original, and its size, without replaying pixels.
+ * With an upscale, the result has `upscale` pixels per root pixel.
+ */
 export function resultFrame(
   steps: readonly EditStep[],
   root: Size,
+  upscale = 1,
 ): Frame & { centre: Point; scale: number; size: Size } {
   const frame = frameAt(steps, steps.length, root);
   const { region } = frame;
+  const { w, h } = frameSize(frame);
   return {
     ...frame,
     centre: { x: region.x + region.w / 2, y: region.y + region.h / 2 },
-    scale: 1,
-    size: frameSize(frame),
+    scale: upscale,
+    size: { w: w * upscale, h: h * upscale },
   };
 }
 

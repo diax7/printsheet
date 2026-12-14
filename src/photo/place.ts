@@ -15,10 +15,14 @@ import {
   type Size,
 } from '@/photo/frame';
 
-/** An image's pixel p, measured from the image's centre, is root pixel `centre + matrix · p`. */
+/**
+ * An image's pixel p, measured from the image's centre, is root pixel
+ * `centre + matrix · p / scale`; `scale` is the image's pixels per root pixel (2 when upscaled).
+ */
 export interface Placement {
   centre: Point;
   matrix: Orientation;
+  scale: number;
 }
 
 const MIRROR_X: Orientation = [-1, 0, 0, 1];
@@ -31,16 +35,18 @@ const TURNS: readonly Orientation[] = [
 
 /** The placement of the root original itself, or of an image made from it by an edit. */
 export function placementOf(asset: ImageAsset, root: Size): Placement {
-  if (!asset.edit)
-    return { centre: { x: root.w / 2, y: root.h / 2 }, matrix: TURNS[0] as Orientation };
-  const frame = resultFrame(asset.edit.steps, root);
-  const { trim } = asset.edit;
+  if (!asset.edit) {
+    return { centre: { x: root.w / 2, y: root.h / 2 }, matrix: TURNS[0] as Orientation, scale: 1 };
+  }
+  const { trim, steps, upscale = 1 } = asset.edit;
+  const frame = resultFrame(steps, root, upscale);
   const matrix = invert(frame.orientation);
   const offset = apply(matrix, {
-    x: trim.x + trim.w / 2 - frame.size.w / 2,
-    y: trim.y + trim.h / 2 - frame.size.h / 2,
+    x: (trim.x + trim.w / 2 - frame.size.w / 2) / upscale,
+    y: (trim.y + trim.h / 2 - frame.size.h / 2) / upscale,
   });
-  return { centre: { x: frame.centre.x + offset.x, y: frame.centre.y + offset.y }, matrix };
+  const centre = { x: frame.centre.x + offset.x, y: frame.centre.y + offset.y };
+  return { centre, matrix, scale: upscale };
 }
 
 /** Quarter turns clockwise in a rotation matrix (0 to 3). */
@@ -60,8 +66,9 @@ export interface Placed {
  * that a mirror in the edit toggles flipX; the rest becomes quarter turns of the angle.
  */
 export function placeDesign(design: Design, from: Placed, to: Placed): Design {
-  const sx = design.widthMm / from.widthPx;
-  const sy = design.heightMm / from.heightPx;
+  // Millimetres per root pixel along the old image's axes: the same on both images.
+  const sx = (design.widthMm / from.widthPx) * from.placement.scale;
+  const sy = (design.heightMm / from.heightPx) * from.placement.scale;
   // `change` maps the new image's pixel axes to the old image's.
   const change = multiply(invert(from.placement.matrix), to.placement.matrix);
   const mirrored = change[0] * change[3] - change[1] * change[2] < 0;
@@ -82,8 +89,8 @@ export function placeDesign(design: Design, from: Placed, to: Placed): Design {
     ...design,
     xMm: design.xMm + local.x * cos - local.y * sin,
     yMm: design.yMm + local.x * sin + local.y * cos,
-    widthMm: to.widthPx * (swap ? sy : sx),
-    heightMm: to.heightPx * (swap ? sx : sy),
+    widthMm: (to.widthPx / to.placement.scale) * (swap ? sy : sx),
+    heightMm: (to.heightPx / to.placement.scale) * (swap ? sx : sy),
     angleDeg: (((design.angleDeg + sign * quarters * 90) % 360) + 360) % 360,
     flipX: mirrored ? !design.flipX : design.flipX,
   };

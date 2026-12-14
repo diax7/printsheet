@@ -76,6 +76,34 @@ describe('the brush', () => {
     expect(alpha(out, 5, 5)).toBe(0);
   });
 
+  it('restore after recolour and a filter gives the recoloured, filtered pixel', () => {
+    const maps: EditStep[] = [
+      { id: 'r', tool: 'recolour', mode: 'colour', colour: '#3060c0' },
+      { id: 'a', tool: 'adjust', brightness: 10, contrast: 0, saturation: 0 },
+      {
+        id: 'f',
+        tool: 'filter',
+        filter: 'posterize',
+        strength: 100,
+        level: 3,
+        dark: '#000000',
+        light: '#ffffff',
+      },
+    ];
+    const steps: EditStep[] = [
+      ...maps,
+      brush('erase', 4, [20, 20]),
+      { id: 'i', tool: 'recolour', mode: 'invert', colour: '#000000' },
+      brush('restore', 4, [20, 20]),
+    ];
+    const out = replay(red(), steps, { scale: 1 }).image;
+    // Restored pixels come back as the colour maps before the stroke left them, inverted by the
+    // one after it; an untouched pixel went through the same maps.
+    const expected = at(replay(red(), [...maps, steps[4] as EditStep], { scale: 1 }).image, 5, 5);
+    expect(at(out, 20, 20)).toEqual(expected);
+    expect(at(out, 5, 5)).toEqual(expected);
+  });
+
   it('a stroke after a crop stays in place when the crop is removed', () => {
     const crop: EditStep = { id: 'c', tool: 'crop', rect: { x: 10, y: 10, w: 20, h: 20 } };
     const stroke = brush('erase', 2, [25, 15]);

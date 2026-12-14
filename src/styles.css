@@ -2403,6 +2403,11 @@ progress {
   color: var(--muted);
 }
 
+.pe-refusal {
+  margin: 0;
+  color: var(--danger);
+}
+
 .pe-slider {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 64px;
@@ -2683,6 +2688,11 @@ progress {
   object-fit: contain;
   border-radius: 4px;
   background: var(--shirt, #141414);
+}
+
+/* A middle grey under filter thumbnails shows white art, black art and grunge holes alike. */
+.pe-filters .pe-look-thumb {
+  background: #8a8f8c;
 }
 
 .pe-more {
