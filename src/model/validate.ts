@@ -13,9 +13,18 @@ import {
   MIN_SIZE_MM,
   MIN_WIDTH_MM,
   type Design,
+  type ImageEdit,
   type Settings,
   type Sheet,
 } from '@/model/types';
+import { resultFrame } from '@/photo/frame';
+import {
+  EDIT_TOOLS,
+  MAX_EDIT_STEPS,
+  type EditStep,
+  type EditTool,
+  type PixelRect,
+} from '@/photo/types';
 
 export class InvalidSheetError extends Error {
   constructor(what: string) {
@@ -144,4 +153,140 @@ export function validateSheetLenient(
     }
   });
   return { sheet: { designs, settings }, dropped };
+}
+
+/** What the edit reader needs to know about each image an edit may point at. */
+export type EditRoots = ReadonlyMap<
+  string,
+  { widthPx: number; heightPx: number; edited: boolean; vector: boolean }
+>;
+
+const MAX_STEP_ID = 64;
+
+function stepId(v: unknown, at: string, seen: Set<string>): string {
+  if (typeof v !== 'string' || v.length === 0 || v.length > MAX_STEP_ID || seen.has(v)) {
+    throw new InvalidSheetError(`${at} needs its own id of 1 to ${MAX_STEP_ID} characters`);
+  }
+  seen.add(v);
+  return v;
+}
+
+/** A whole number of pixels from `min` to `max`. */
+function px(v: unknown, what: string, min: number, max: number): number {
+  const n = num(v, what, min, max);
+  if (!Number.isInteger(n)) throw new InvalidSheetError(`${what} must be a whole number`);
+  return n;
+}
+
+/** One recipe step, checked against the root original's size (crop rects are in its pixels). */
+function parseEditStep(
+  v: unknown,
+  index: number,
+  root: { widthPx: number; heightPx: number },
+  seen: Set<string>,
+): EditStep {
+  const tool = isRecord(v) ? v['tool'] : undefined;
+  const at = `Edit step ${index + 1}${typeof tool === 'string' ? ` (${tool})` : ''}`;
+  if (!isRecord(v) || typeof tool !== 'string' || !EDIT_TOOLS.includes(tool as EditTool)) {
+    throw new InvalidSheetError(`Edit step ${index + 1} has an unknown tool`);
+  }
+  const id = stepId(v['id'], `Edit step ${index + 1} id`, seen);
+  if (tool === 'crop') {
+    const r = isRecord(v['rect']) ? v['rect'] : {};
+    const x = px(r['x'], `${at} left`, 0, root.widthPx - 1);
+    const y = px(r['y'], `${at} top`, 0, root.heightPx - 1);
+    const w = px(r['w'], `${at} width`, 1, root.widthPx - x);
+    const h = px(r['h'], `${at} height`, 1, root.heightPx - y);
+    return { id, tool, rect: { x, y, w, h } };
+  }
+  if (tool === 'turn') {
+    const quarter = num(v['quarter'], `${at} quarter turns`, 0, 3);
+    if (!Number.isInteger(quarter))
+      throw new InvalidSheetError(`${at} quarter turns must be whole`);
+    return {
+      id,
+      tool,
+      quarter: quarter as 0 | 1 | 2 | 3,
+      flipX: bool(v['flipX'], `${at} flip`),
+      flipY: bool(v['flipY'], `${at} flip`),
+    };
+  }
+  return {
+    id,
+    tool: 'adjust',
+    brightness: num(v['brightness'], `${at} brightness`, -100, 100),
+    contrast: num(v['contrast'], `${at} contrast`, -100, 100),
+    saturation: num(v['saturation'], `${at} saturation`, -100, 100),
+  };
+}
+
+/** The trim box, inside the recipe's result. */
+function parseTrim(
+  v: unknown,
+  steps: readonly EditStep[],
+  root: { widthPx: number; heightPx: number },
+): PixelRect {
+  let size: { w: number; h: number };
+  try {
+    size = resultFrame(steps, { w: root.widthPx, h: root.heightPx }).size;
+  } catch {
+    throw new InvalidSheetError('the edit steps leave nothing of the image');
+  }
+  const r = isRecord(v) ? v : {};
+  const x = px(r['x'], 'the edit trim left', 0, size.w - 1);
+  const y = px(r['y'], 'the edit trim top', 0, size.h - 1);
+  return {
+    x,
+    y,
+    w: px(r['w'], 'the edit trim width', 1, size.w - x),
+    h: px(r['h'], 'the edit trim height', 1, size.h - y),
+  };
+}
+
+/**
+ * A checked copy of an image's edit recipe. `selfId` is the edited image's own id; `roots` lists
+ * the other images it may point at. Throws `InvalidSheetError` naming what is wrong.
+ */
+export function parseImageEdit(v: unknown, selfId: string, roots: EditRoots): ImageEdit {
+  if (!isRecord(v) || !Array.isArray(v['steps'])) {
+    throw new InvalidSheetError('the edit has no steps');
+  }
+  const originalId = text(v['originalId'], 'the edit original');
+  if (originalId === selfId) throw new InvalidSheetError('an edit cannot start from itself');
+  const root = roots.get(originalId);
+  if (!root) throw new InvalidSheetError('the edit original is missing');
+  if (root.edited)
+    throw new InvalidSheetError('an edit must start from an image, not an edited image');
+  if (root.vector) throw new InvalidSheetError('an edit must start from an image, not a vector');
+  if (v['steps'].length > MAX_EDIT_STEPS) {
+    throw new InvalidSheetError(`an edit has at most ${MAX_EDIT_STEPS} steps`);
+  }
+  const seen = new Set<string>();
+  const steps = v['steps'].map((s, i) => parseEditStep(s, i, root, seen));
+  const edit: ImageEdit = { originalId, steps, trim: parseTrim(v['trim'], steps, root) };
+  if (v['fromVector'] !== undefined) {
+    const fromVector = text(v['fromVector'], 'the edit vector');
+    if (!roots.get(fromVector)?.vector) {
+      throw new InvalidSheetError('the edit vector must be a vector image');
+    }
+    edit.fromVector = fromVector;
+  }
+  return edit;
+}
+
+/**
+ * Reads an image's edit leniently: a broken edit, or one whose original is gone, is dropped and
+ * the edited image is kept as a plain image. `dropped` lets the caller say so once.
+ */
+export function readImageEdit(
+  v: unknown,
+  selfId: string,
+  roots: EditRoots,
+): { edit?: ImageEdit; dropped: boolean } {
+  if (v === undefined) return { dropped: false };
+  try {
+    return { edit: parseImageEdit(v, selfId, roots), dropped: false };
+  } catch {
+    return { dropped: true };
+  }
 }

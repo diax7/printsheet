@@ -1,6 +1,7 @@
 /**
  * The sheet model. Every length is in millimetres; the screen is only a view of this.
  */
+import type { EditStep, PixelRect } from '@/photo/types';
 
 /** The kinds of file a design can come from, for its badge. */
 export const FILE_FORMATS = ['png', 'jpg', 'webp', 'gif', 'svg', 'pdf', 'ai', 'psd'] as const;
@@ -23,6 +24,21 @@ export interface ImageAsset {
   format?: FileFormat;
   /** For a vector design: the original file, drawn afresh at print size for every export. */
   vector?: VectorSource;
+  /** Set when this image was made in the Photo Editor: how to make it again from its root. */
+  edit?: ImageEdit;
+}
+
+/**
+ * How an edited image was made. `originalId` is always the root original (never another
+ * edited image); `trim` is where the image sits in the recipe's result (Done trims away clear
+ * margins), so a later edit can keep the art where it was; `fromVector` is the vector image it
+ * was converted from, if any.
+ */
+export interface ImageEdit {
+  originalId: string;
+  steps: EditStep[];
+  trim: PixelRect;
+  fromVector?: string;
 }
 
 /** A region as fractions (0 to 1) of a whole page. */

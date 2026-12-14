@@ -4,7 +4,8 @@
  * same key names: `asset:<id>` and `source:<sourceId>`.
  */
 import { isFileFormat } from '@/image/format';
-import type { FileFormat, ImageAsset, Sheet, VectorSource } from '@/model/types';
+import type { FileFormat, ImageAsset, ImageEdit, Sheet, VectorSource } from '@/model/types';
+import { usedAssetIds } from '@/store/used-assets';
 
 export const ASSET_PREFIX = 'asset:';
 export const SOURCE_PREFIX = 'source:';
@@ -18,6 +19,7 @@ export interface StoredAsset {
   hasTransparency: boolean;
   format?: FileFormat;
   vector?: Omit<VectorSource, 'blob'>;
+  edit?: ImageEdit;
 }
 
 export interface StoredSource {
@@ -34,6 +36,7 @@ export function toStored(a: ImageAsset): StoredAsset {
     heightPx: a.heightPx,
     hasTransparency: a.hasTransparency,
     ...(a.format ? { format: a.format } : {}),
+    ...(a.edit ? { edit: a.edit } : {}),
   };
   if (a.vector) {
     const { blob: _blob, ...vector } = a.vector;
@@ -42,9 +45,12 @@ export function toStored(a: ImageAsset): StoredAsset {
   return stored;
 }
 
-/** A stored image back in memory; a vector whose source file is gone stays a plain image. */
+/**
+ * A stored image back in memory; a vector whose source file is gone stays a plain image. Its
+ * edit is left off: `restoreEdits` checks and attaches it once every image is loaded.
+ */
 export function fromStored(a: StoredAsset, sources: ReadonlyMap<string, Blob>): ImageAsset {
-  const { format, vector, ...rest } = a;
+  const { format, vector, edit: _edit, ...rest } = a;
   const blob = vector && sources.get(vector.sourceId);
   return {
     ...rest,
@@ -54,13 +60,13 @@ export function fromStored(a: StoredAsset, sources: ReadonlyMap<string, Blob>): 
 }
 
 /**
- * The storage keys a sheet's images need: each image its designs use, and each vector's original
- * file. Recent sheets record this list, and only delete keys no recent sheet lists. The Photo
- * Editor extends it (originals and `mask:` keys) through `usedAssetIds`.
+ * The storage keys a sheet's images need: each image `usedAssetIds` lists (edit originals
+ * included), and each vector's original file. Recent sheets record this list, and only delete
+ * keys no recent sheet lists.
  */
 export function sheetImageKeys(sheet: Sheet, assets: ReadonlyMap<string, ImageAsset>): string[] {
   const keys = new Set<string>();
-  for (const id of new Set(sheet.designs.map((d) => d.assetId))) {
+  for (const id of usedAssetIds(sheet, assets)) {
     const a = assets.get(id);
     if (!a) continue;
     keys.add(ASSET_PREFIX + id);

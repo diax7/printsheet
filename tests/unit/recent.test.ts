@@ -237,4 +237,30 @@ describe('the autosave record link', () => {
     });
     expect(readRecentLink({ recentId: 'one', recentSavedAt: 'x' })).toEqual({ id: 'one' });
   });
+  it('the recent sweep keeps a root original no design uses', async () => {
+    const kv = memory();
+    const recent = createRecent(kv, queue());
+    const edited = job('logo');
+    const original = asset('logo-original');
+    const steps = [
+      { id: 's1', tool: 'turn' as const, quarter: 1 as const, flipX: false, flipY: false },
+    ];
+    edited.assets.set('logo', {
+      ...asset('logo'),
+      edit: { originalId: 'logo-original', steps, trim: { x: 0, y: 0, w: 1, h: 1 } },
+    });
+    edited.assets.set('logo-original', original);
+    await recent.file({ id: 'edited', ...edited, thumb });
+    await recent.file({ id: 'other', ...job('club'), thumb });
+    // Removing the other sheet sweeps: the original stays, listed by the edited sheet.
+    await recent.remove('other');
+    expect(assetKeys(kv)).toEqual(['asset:logo', 'asset:logo-original']);
+    const opened = await recent.open('edited');
+    expect(opened.assets.get('logo')?.edit).toEqual({
+      originalId: 'logo-original',
+      steps,
+      trim: { x: 0, y: 0, w: 1, h: 1 },
+    });
+    expect(opened.editsDropped).toBe(0);
+  });
 });

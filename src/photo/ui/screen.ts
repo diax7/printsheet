@@ -1,0 +1,625 @@
+/**
+ * The Photo Editor screen: one design's image, full screen, with one tool open at a time. The
+ * edit is a recipe of steps on the root original; the editor keeps its own undo of that recipe,
+ * and nothing touches the sheet until Done, which is one step of the sheet's undo.
+ */
+import { byId, confirmDialog, el, toast } from '@/editor/dom';
+import type { Design, ImageAsset } from '@/model/types';
+import { openSession, type EditorWorker } from '@/photo/client';
+import { decodeTiled } from '@/photo/decode';
+import { finishEdit } from '@/photo/done';
+import { clearSession, loadSession, saveSession } from '@/photo/session';
+import { resultFrame, type Size } from '@/photo/frame';
+import type { EditStep, StepResult } from '@/photo/types';
+import { renderHistory, stepLabel, type HistoryActions } from '@/photo/ui/history';
+import { buildLayout, type EditorLayout } from '@/photo/ui/layout';
+import { createStage, type StageView } from '@/photo/ui/stage';
+import type { Tool, ToolContext, ToolPanel } from '@/photo/ui/tool';
+import { adjustTool } from '@/photo/ui/tools/adjust';
+import { cropTool } from '@/photo/ui/tools/crop';
+import type { Store } from '@/store/store';
+
+export const PHOTO_TOOLS: readonly Tool[] = [cropTool, adjustTool];
+
+const ZOOM_STEP = 1.25;
+const NOTICE_MS = 2000;
+
+export interface PhotoEditorDeps {
+  store: Store;
+  designId: string;
+  /** A session saved before a reload: its steps and the tool that was open. */
+  resume?: { steps: EditStep[]; tool: string | null };
+}
+
+/** Whether a design's image opens in the Photo Editor (vector designs do not, yet). */
+export function canEditPhoto(asset: ImageAsset | undefined): asset is ImageAsset {
+  return asset !== undefined && asset.vector === undefined;
+}
+
+/** A slider or a button keeps the editor's keys; a text or number field takes them. */
+function typing(): boolean {
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement)) return false;
+  if (active instanceof HTMLInputElement)
+    return !['range', 'checkbox', 'radio'].includes(active.type);
+  return active.isContentEditable || ['SELECT', 'TEXTAREA'].includes(active.tagName);
+}
+
+/** Commits a number being typed (its change event) before the editor acts on the controls. */
+function commitTyping(within: HTMLElement): void {
+  const active = document.activeElement;
+  if (active instanceof HTMLInputElement && within.contains(active)) active.blur();
+}
+
+const messageOf = (error: unknown): string =>
+  error instanceof Error ? error.message : String(error);
+
+const sameSteps = (a: readonly EditStep[], b: readonly EditStep[]): boolean =>
+  JSON.stringify(a) === JSON.stringify(b);
+
+/** "This image is on the sheet 4 times": change all of them, only this one, or go back. */
+function chooseCopies(total: number): Promise<'all' | 'one' | null> {
+  const dialog = byId<HTMLDialogElement>('confirm-dialog');
+  dialog.replaceChildren(
+    el(
+      'div',
+      { class: 'dialog-body' },
+      el('h2', { text: `This image is on the sheet ${total} times` }),
+    ),
+    el(
+      'form',
+      { method: 'dialog', class: 'dialog-actions' },
+      el('button', {
+        class: 'btn btn-outline',
+        value: 'one',
+        type: 'submit',
+        text: 'Only this one',
+      }),
+      el('button', {
+        class: 'btn btn-primary',
+        value: 'all',
+        type: 'submit',
+        text: `Change all ${total}`,
+      }),
+    ),
+  );
+  return new Promise((resolve) => {
+    dialog.addEventListener(
+      'close',
+      () =>
+        resolve(
+          dialog.returnValue === 'all' || dialog.returnValue === 'one' ? dialog.returnValue : null,
+        ),
+      { once: true },
+    );
+    dialog.returnValue = '';
+    dialog.showModal();
+  });
+}
+
+interface Entry {
+  steps: EditStep[];
+  label: string;
+}
+
+interface OpenTool {
+  tool: Tool;
+  panel: ToolPanel;
+  /** The History step being edited, or null for a new step at the end. */
+  index: number | null;
+}
+
+let current: PhotoEditor | null = null;
+
+class PhotoEditor {
+  private readonly stage: StageView = createStage();
+  private readonly ui: EditorLayout;
+  private readonly rootSize: Size;
+  private readonly startSteps: EditStep[];
+  private steps: EditStep[];
+  private undoStack: Entry[] = [];
+  private redoStack: Entry[] = [];
+  private open: OpenTool | null = null;
+  private shown: number | null = null;
+  private base: StepResult | null = null;
+  private session: EditorWorker | null = null;
+  private busy = false;
+  private closed = false;
+  private readonly returnFocus = document.activeElement;
+  private readonly app = byId('app');
+
+  constructor(
+    private readonly store: Store,
+    private readonly design: Design,
+    private readonly asset: ImageAsset,
+    private readonly root: ImageAsset,
+    private readonly resume: PhotoEditorDeps['resume'],
+  ) {
+    this.rootSize = { w: root.widthPx, h: root.heightPx };
+    this.startSteps = asset.edit ? [...asset.edit.steps] : [];
+    this.steps = this.startSteps;
+    if (resume && !sameSteps(resume.steps, this.startSteps)) {
+      this.undoStack.push({ steps: this.startSteps, label: 'Restored edit' });
+      this.steps = resume.steps;
+    }
+    this.ui = buildLayout(design.name, this.stage, PHOTO_TOOLS);
+  }
+
+  async start(): Promise<void> {
+    document.body.append(this.ui.root);
+    this.app.inert = true;
+    this.wire();
+    this.render();
+    this.ui.tools.values().next().value?.focus();
+    this.stage.setBusy('Opening the photo…');
+    const pixels = await decodeTiled(this.root.blob, this.root.widthPx, this.root.heightPx);
+    if (this.closed) return;
+    const session = await openSession(pixels);
+    // Closed while the photo was opening: let the engine and its copy of the image go.
+    if (this.closed) return session.close();
+    this.session = session;
+    this.ui.root.dataset['engine'] = session.onMainThread ? 'main' : 'worker';
+    const first = await session.preview(this.startSteps);
+    if (this.closed || !first) return;
+    this.stage.setBefore(first);
+    this.stage.setBusy(null);
+    const tool = PHOTO_TOOLS.find((t) => t.id === this.resume?.tool);
+    if (tool) this.openTool(tool, null);
+    else if (this.steps === this.startSteps) this.stage.show(first);
+    else this.refresh();
+  }
+
+  private wire(): void {
+    const { ui } = this;
+    ui.close.addEventListener('click', () => void this.close());
+    ui.undo.addEventListener('click', () => this.undo());
+    ui.redo.addEventListener('click', () => this.redo());
+    ui.done.addEventListener('click', () => void this.done());
+    ui.compare.addEventListener('click', () => this.stage.holdBefore(!this.stage.isBeforeShown()));
+    ui.history.addEventListener('click', () => {
+      const on = ui.root.classList.toggle('show-history');
+      ui.history.setAttribute('aria-pressed', String(on));
+    });
+    for (const tool of PHOTO_TOOLS) {
+      ui.tools.get(tool.id)?.addEventListener('click', () => this.openTool(tool, null));
+    }
+    ui.toolCancel.addEventListener('click', () => this.cancelTool());
+    ui.toolReset.addEventListener('click', () => this.open?.panel.reset());
+    ui.toolApply.addEventListener('click', () => this.applyTool());
+    ui.zoomOut.addEventListener('click', () => this.zoomBy(1 / ZOOM_STEP));
+    ui.zoomIn.addEventListener('click', () => this.zoomBy(ZOOM_STEP));
+    ui.zoomValue.addEventListener('click', () =>
+      this.stage.isFit() ? this.stage.setZoom(100) : this.stage.fit(),
+    );
+    for (const [bg, button] of ui.backgrounds) {
+      button.addEventListener('click', () => {
+        this.stage.setBackground(bg);
+        for (const [other, b] of ui.backgrounds)
+          b.setAttribute('aria-pressed', String(other === bg));
+      });
+    }
+    this.stage.onView(() => this.syncView());
+    window.addEventListener('keydown', this.onKey, true);
+    // Keys inside the editor never reach the sheet's own shortcuts.
+    ui.root.addEventListener('keydown', (event) => event.stopPropagation());
+  }
+
+  private readonly onKey = (event: KeyboardEvent): void => {
+    if (document.querySelector('dialog[open]')) return;
+    if (this.busy) {
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    const inside = event.target instanceof Node && this.ui.root.contains(event.target);
+    if (this.handleKey(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+    } else if (!inside) {
+      event.stopPropagation();
+    }
+  };
+
+  /** Ctrl (or Cmd) shortcuts, by key. */
+  private readonly modifiedKeys: Record<string, (shift: boolean) => void> = {
+    z: (shift) => (shift ? this.redo() : this.undo()),
+    y: () => this.redo(),
+    enter: () => void this.done(),
+    '0': () => this.stage.fit(),
+    '1': () => this.stage.setZoom(100),
+    '=': () => this.zoomBy(ZOOM_STEP),
+    '+': () => this.zoomBy(ZOOM_STEP),
+    '-': () => this.zoomBy(1 / ZOOM_STEP),
+  };
+
+  private handleModifiedKey(event: KeyboardEvent): boolean {
+    const key = event.key.toLowerCase();
+    if ((key === 'z' || key === 'y') && typing()) return false;
+    const run = this.modifiedKeys[key];
+    run?.(event.shiftKey);
+    return run !== undefined;
+  }
+
+  private escape(): void {
+    if (this.open) this.cancelTool();
+    else if (this.shown !== null) this.showStep(null);
+    else void this.close();
+  }
+
+  private handleKey(event: KeyboardEvent): boolean {
+    if (event.ctrlKey || event.metaKey) return this.handleModifiedKey(event);
+    if (event.altKey) return false;
+    if (event.key === 'Escape') {
+      this.escape();
+      return true;
+    }
+    if (typing()) return false;
+    if (event.key === 'Enter' && this.open && !(event.target instanceof HTMLButtonElement)) {
+      this.applyTool();
+      return true;
+    }
+    if (event.key === '\\') {
+      this.stage.holdBefore(!this.stage.isBeforeShown());
+      return true;
+    }
+    const tool = PHOTO_TOOLS.find((t) => t.key === event.key.toLowerCase());
+    if (!tool) return false;
+    this.openTool(tool, null);
+    return true;
+  }
+
+  private zoomBy(factor: number): void {
+    this.stage.setZoom(this.stage.zoomPercent() * factor);
+  }
+
+  private syncView(): void {
+    const { ui, stage } = this;
+    ui.zoomValue.textContent = stage.isFit() ? 'Fit' : `${stage.zoomPercent()}%`;
+    ui.compare.setAttribute('aria-pressed', String(stage.isBeforeShown()));
+  }
+
+  // The recipe
+
+  /** The steps a tool works on: those before the step it edits, or all of them. */
+  private before(): EditStep[] {
+    const index = this.open?.index;
+    return index === null || index === undefined ? this.steps : this.steps.slice(0, index);
+  }
+
+  private valid(next: readonly EditStep[]): boolean {
+    try {
+      resultFrame(next, this.rootSize);
+      return true;
+    } catch (error) {
+      toast(messageOf(error), 'error');
+      return false;
+    }
+  }
+
+  /** Replaces the recipe as one undoable change named `label`. */
+  private change(next: EditStep[], label: string): boolean {
+    if (!this.valid(next)) return false;
+    this.undoStack.push({ steps: this.steps, label });
+    this.redoStack = [];
+    this.steps = next;
+    this.shown = null;
+    this.render();
+    this.refresh();
+    return true;
+  }
+
+  private undo(): void {
+    // Inside a tool, undo first drops what the tool has not applied yet.
+    if (this.open?.panel.apply()) {
+      const label = this.open.tool.label;
+      this.cancelTool();
+      toast(`Undid: ${label}`, 'info', NOTICE_MS);
+      return;
+    }
+    this.travel(this.undoStack, this.redoStack, 'Undid');
+  }
+
+  private redo(): void {
+    this.travel(this.redoStack, this.undoStack, 'Redid');
+  }
+
+  private travel(from: Entry[], to: Entry[], verb: string): void {
+    const entry = from.pop();
+    if (!entry) return;
+    if (this.open) this.closeTool();
+    to.push({ steps: this.steps, label: entry.label });
+    this.steps = entry.steps;
+    this.shown = null;
+    this.render();
+    this.refresh();
+    toast(`${verb}: ${entry.label}`, 'info', NOTICE_MS);
+  }
+
+  /** Shows the steps on screen: a History step, the open tool's pending step, or the recipe. */
+  private refresh(draft = false): void {
+    const session = this.session;
+    if (!session) return;
+    let list = this.steps;
+    let isBase = false;
+    if (this.shown !== null) {
+      list = this.steps.slice(0, this.shown);
+    } else if (this.open) {
+      const pending = this.open.panel.preview();
+      list = pending ? [...this.before(), pending] : this.before();
+      isBase = !pending;
+    }
+    session.preview(list, draft ? 'draft' : 'rest').then(
+      (result) => {
+        if (!result || this.closed) return;
+        this.stage.show(result);
+        if (isBase) this.base = result;
+      },
+      (error: unknown) => toast(messageOf(error), 'error'),
+    );
+  }
+
+  private render(): void {
+    const { ui } = this;
+    renderHistory(ui.historyList, this.steps, this.shown, this.historyActions);
+    ui.undo.disabled = this.undoStack.length === 0;
+    ui.redo.disabled = this.redoStack.length === 0;
+    for (const [id, button] of ui.tools) {
+      button.setAttribute('aria-pressed', String(this.open?.tool.id === id));
+    }
+    if (this.closed) return;
+    if (sameSteps(this.steps, this.startSteps)) {
+      void clearSession();
+    } else {
+      saveSession({
+        designId: this.design.id,
+        assetId: this.asset.id,
+        steps: this.steps,
+        tool: this.open?.tool.id ?? null,
+      });
+    }
+  }
+
+  private showStep(count: number | null): void {
+    this.shown = count;
+    this.render();
+    this.refresh();
+  }
+
+  private readonly historyActions: HistoryActions = {
+    preview: (count) => {
+      if (this.open && !this.applyTool()) return;
+      this.showStep(count);
+    },
+    edit: (index) =>
+      this.withStep(index, (at, step) => {
+        const tool = PHOTO_TOOLS.find((t) => t.id === step.tool);
+        if (tool) this.openTool(tool, at);
+      }),
+    remove: (index) =>
+      this.withStep(index, (at, step) => {
+        this.change(this.steps.toSpliced(at, 1), `Remove ${stepLabel(step)}`);
+      }),
+    backToOriginal: () => {
+      if (this.open) this.closeTool();
+      this.change([], 'Back to original');
+    },
+  };
+
+  /** Runs `then` on History step `index` after the open tool is applied (which may move it). */
+  private withStep(index: number, then: (at: number, step: EditStep) => void): void {
+    const id = this.steps[index]?.id;
+    if (this.open && !this.applyTool()) return;
+    const at = this.steps.findIndex((s) => s.id === id);
+    const step = this.steps[at];
+    if (step) then(at, step);
+  }
+
+  // Tools
+
+  private openTool(tool: Tool, index: number | null): void {
+    if (this.open?.tool === tool && this.open.index === index) return;
+    if (this.open && !this.applyTool()) return;
+    this.shown = null;
+    this.base = null;
+    const before = index === null ? this.steps : this.steps.slice(0, index);
+    const ctx: ToolContext = {
+      before,
+      editing: index === null ? null : (this.steps[index] ?? null),
+      rootSize: this.rootSize,
+      stage: this.stage,
+      requestPreview: (draft) => this.refresh(draft),
+      current: () => this.base,
+      commit: (added, label) => this.commitFromTool(added, label),
+    };
+    this.open = { tool, panel: tool.open(ctx), index };
+    const { ui } = this;
+    ui.toolTitle.textContent = index === null ? tool.label : `Edit ${tool.label}`;
+    ui.toolBody.replaceChildren(this.open.panel.controls);
+    ui.toolPanel.hidden = false;
+    ui.root.classList.add('has-tool');
+    this.stage.setGestures({ pans: tool.pans, holdCompares: tool.pans });
+    this.render();
+    this.refresh();
+  }
+
+  private closeTool(): void {
+    this.open?.panel.dispose?.();
+    this.open = null;
+    this.base = null;
+    this.ui.toolPanel.hidden = true;
+    this.ui.toolBody.replaceChildren();
+    this.ui.root.classList.remove('has-tool');
+    this.stage.setGestures({ pans: true, holdCompares: true });
+    this.render();
+  }
+
+  private cancelTool(): void {
+    this.closeTool();
+    this.refresh();
+  }
+
+  /** Adds (or puts back) the open tool's step; false when the result would be empty. */
+  private applyTool(): boolean {
+    const open = this.open;
+    if (!open) return true;
+    commitTyping(this.ui.toolBody);
+    const step = open.panel.apply();
+    let next = this.steps;
+    if (open.index !== null) {
+      next = step ? this.steps.with(open.index, step) : this.steps.toSpliced(open.index, 1);
+    } else if (step) {
+      next = [...this.steps, step];
+    }
+    if (!this.valid(next)) return false;
+    this.closeTool();
+    const label = open.index === null && step ? stepLabel(step) : `Edit ${open.tool.label}`;
+    if (next === this.steps) this.refresh();
+    else this.change(next, label);
+    return true;
+  }
+
+  /** A tool's own button (Rotate, Flip): its pending step first, then the new steps. */
+  private commitFromTool(added: EditStep[], label: string): void {
+    const open = this.open;
+    if (!open) return;
+    const pending = open.index === null ? open.panel.apply() : null;
+    const next = [...this.steps, ...(pending ? [pending] : []), ...added];
+    if (!this.valid(next)) return;
+    this.closeTool();
+    this.change(next, label);
+    this.openTool(open.tool, null);
+  }
+
+  // Leaving
+
+  private changeCount(): number {
+    const pending = this.open?.panel.apply() ? 1 : 0;
+    if (sameSteps(this.steps, this.startSteps)) return pending;
+    return Math.max(1, this.undoStack.length + pending);
+  }
+
+  private async close(): Promise<void> {
+    if (this.busy) return;
+    const count = this.changeCount();
+    if (count > 0) {
+      const title = `Discard ${count} change${count === 1 ? '' : 's'}?`;
+      if (!(await confirmDialog(title, '', 'Discard', true, 'Keep editing'))) return;
+    }
+    this.destroy();
+  }
+
+  /** The designs Done changes: this one, or every copy of its image if the user says so. */
+  private async chosenDesigns(): Promise<string[] | null> {
+    // Locked copies keep their size and place, so they stay on the old image.
+    const copies = this.store
+      .get()
+      .sheet.designs.filter(
+        (d) => d.assetId === this.asset.id && (d.id === this.design.id || !d.locked),
+      )
+      .map((d) => d.id);
+    if (copies.length < 2) return [this.design.id];
+    const choice = await chooseCopies(copies.length);
+    if (choice === null) return null;
+    return choice === 'all' ? copies : [this.design.id];
+  }
+
+  private async done(): Promise<void> {
+    if (this.busy || !this.session) return;
+    commitTyping(this.ui.root);
+    if (this.open && !this.applyTool()) return;
+    if (sameSteps(this.steps, this.startSteps)) return this.destroy();
+    const ids = await this.chosenDesigns();
+    if (!ids) return;
+    // The recipe as it is now: nothing can change it while it is saved (the editor is inert).
+    const steps = this.steps;
+    this.setBusy('Saving the edit…');
+    try {
+      const finished = steps.length ? await this.session.finish(steps) : null;
+      const { sheet, assets } = this.store.get();
+      const out = await finishEdit({
+        sheet,
+        assets,
+        designIds: ids,
+        root: this.root,
+        steps,
+        finished,
+      });
+      if (out.asset) this.store.addAssets([out.asset]);
+      if (out.asset && out.mask) this.store.addMasks(new Map([[out.asset.id, out.mask]]));
+      this.store.commit(out.sheet, { selection: [this.design.id] });
+      this.destroy();
+    } catch (error) {
+      toast(messageOf(error), 'error');
+      this.setBusy(null);
+    }
+  }
+
+  private setBusy(text: string | null): void {
+    this.busy = text !== null;
+    this.ui.done.disabled = this.busy;
+    // While Done saves, no control and no key may change the recipe.
+    this.ui.root.inert = this.busy;
+    this.stage.setBusy(text);
+  }
+
+  destroy(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.open?.panel.dispose?.();
+    window.removeEventListener('keydown', this.onKey, true);
+    this.session?.close();
+    this.stage.destroy();
+    this.ui.root.remove();
+    this.app.inert = false;
+    void clearSession();
+    current = null;
+    const back = this.returnFocus instanceof HTMLElement && this.returnFocus.isConnected;
+    (back ? (this.returnFocus as HTMLElement) : byId('scroller')).focus();
+  }
+}
+
+/** Opens the Photo Editor on a design's image. Does nothing while one is already open. */
+export async function openPhotoEditor(deps: PhotoEditorDeps): Promise<void> {
+  if (current) return;
+  const { sheet, assets } = deps.store.get();
+  const design = sheet.designs.find((d) => d.id === deps.designId);
+  const asset = design ? assets.get(design.assetId) : undefined;
+  if (!design || !canEditPhoto(asset)) return;
+  const root = asset.edit ? assets.get(asset.edit.originalId) : asset;
+  if (!root) {
+    toast('The original of this image is missing, so it cannot be edited.', 'error');
+    return;
+  }
+  const editor = new PhotoEditor(deps.store, design, asset, root, deps.resume);
+  current = editor;
+  try {
+    await editor.start();
+  } catch (error) {
+    editor.destroy();
+    toast(messageOf(error), 'error');
+  }
+}
+
+/**
+ * After a reload: if an edit was open, offer to go on with it. The saved session is cleared
+ * at once; going on saves it again.
+ */
+export async function offerPhotoSession(store: Store): Promise<void> {
+  const designOf = (id: string): Design | undefined =>
+    store.get().sheet.designs.find((d) => d.id === id);
+  const session = await loadSession(
+    (id) => {
+      const d = designOf(id);
+      const asset = d ? store.get().assets.get(d.assetId) : undefined;
+      return canEditPhoto(asset) ? asset : undefined;
+    },
+    (asset) => (asset.edit ? store.get().assets.get(asset.edit.originalId) : asset),
+  );
+  await clearSession();
+  const design = session && designOf(session.designId);
+  if (!session || !design || design.locked) return;
+  toast(`Continue editing "${design.name}"?`, 'info', 20_000, {
+    label: 'Continue',
+    run: () => void openPhotoEditor({ store, designId: design.id, resume: session }),
+  });
+}

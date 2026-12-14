@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseProject, serializeProject, PROJECT_MAGIC } from '@/store/project-file';
 import { DEFAULT_SETTINGS, type Design, type ImageAsset, type Sheet } from '@/model/types';
+import type { EditStep } from '@/photo/types';
 
 function asset(id: string, bytes: number[]): ImageAsset {
   return {
@@ -321,5 +322,62 @@ describe('project file with vector designs', () => {
       if (list[0]) list[0]['offset'] = images[0]?.['offset'];
     });
     await expect(parseProject(file)).rejects.toThrow(/damaged/);
+  });
+});
+
+describe('project file with photo edits', () => {
+  const steps: EditStep[] = [
+    { id: 's1', tool: 'crop', rect: { x: 0, y: 0, w: 60, h: 80 } },
+    { id: 's2', tool: 'adjust', brightness: 10, contrast: 0, saturation: 0 },
+  ];
+  const root = asset('root', [4, 4, 4, 4]);
+  const edited: ImageAsset = {
+    ...asset('a1', [1, 2, 3, 4, 5]),
+    widthPx: 60,
+    edit: { originalId: 'root', steps, trim: { x: 0, y: 0, w: 60, h: 80 } },
+  };
+  const withEdit = new Map([
+    ['a1', edited],
+    ['a2', asset('a2', [9, 8, 7])],
+    ['root', root],
+  ]);
+
+  it('a sheet with an edit writes version 4 and reads back the original and steps', async () => {
+    const file = await serializeProject(sheet, withEdit);
+    expect(await versionOf(file)).toBe(4);
+    const opened = await parseProject(file);
+    expect(opened.assets.get('a1')?.edit).toEqual({
+      originalId: 'root',
+      steps,
+      trim: { x: 0, y: 0, w: 60, h: 80 },
+    });
+    expect(await bytesOf(opened.assets.get('root')?.blob as Blob)).toEqual([4, 4, 4, 4]);
+    expect(opened.editsDropped).toBe(0);
+  });
+
+  it('a sheet without edits still writes version 1, 2 or 3 as before', async () => {
+    expect(await versionOf(await serializeProject(sheet, assets))).toBe(1);
+    const split = { ...sheet, settings: { ...sheet.settings, layout: 'split' as const } };
+    expect(await versionOf(await serializeProject(split, assets))).toBe(2);
+    // An original kept in memory but used by no edit on this sheet changes nothing.
+    expect(
+      await versionOf(await serializeProject(sheet, new Map([...assets, ['root', root]]))),
+    ).toBe(1);
+  });
+
+  it('a crafted file with a self or missing originalId opens without the edit', async () => {
+    const file = await serializeProject(sheet, withEdit);
+    for (const originalId of ['a1', 'gone']) {
+      const crafted = await withHeader(file, (h) => {
+        const entries = h['assets'] as Array<Record<string, unknown>>;
+        const entry = entries.find((e) => e['id'] === 'a1') as Record<string, unknown>;
+        entry['edit'] = { originalId, steps };
+      });
+      const opened = await parseProject(crafted);
+      expect(opened.assets.get('a1')?.edit).toBeUndefined();
+      expect(opened.assets.get('a1')?.widthPx).toBe(60);
+      expect(opened.sheet.designs).toHaveLength(3);
+      expect(opened.editsDropped).toBe(1);
+    }
   });
 });

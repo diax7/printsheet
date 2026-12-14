@@ -12,6 +12,7 @@ import { wholeGroup } from '@/model/groups';
 import {
   manyButtons,
   moreEntries,
+  photoButton,
   singleButtons,
   type ActionBarDeps,
   type BarButton,
@@ -105,11 +106,17 @@ function oneButtons(deps: ActionBarDeps, handlers: PhoneBarHandlers, d: Design):
       action: 'more',
       icon: 'more',
       label: 'More',
-      title: 'Flip, layer order, quantity',
+      title: 'Edit photo, flip, layer order, quantity',
       // The PC bar has Flip beside More; here it lives in More.
       menu: () => ({
         label: 'More actions',
         entries: [
+          ...photoButton(deps, d).map((b) => ({
+            label: b.label,
+            icon: b.icon,
+            disabled: b.disabled ?? false,
+            run: () => b.run?.(),
+          })),
           {
             label: 'Flip horizontally',
             icon: 'flip-h',

@@ -21,6 +21,7 @@ import {
 } from 'idb-keyval';
 import { validateSheetLenient } from '@/model/validate';
 import { formatVersion, PROJECT_VERSION } from '@/store/project-file';
+import { restoreEdits, usedAssetIds } from '@/store/used-assets';
 import {
   ASSET_PREFIX,
   fromStored,
@@ -54,6 +55,8 @@ export interface Autosave {
     sheet: Sheet;
     assets: Map<string, ImageAsset>;
     dropped: number;
+    /** Edits left off because they were broken or their original was gone. */
+    editsDropped: number;
     recent: RecentLink | null;
   } | null>;
   /** The open sheet's recent link, written with the next save. */
@@ -98,7 +101,7 @@ export function createAutosave(
   ): Promise<void> {
     const stored = new Set((await keys(store())).map(String));
     const fresh: Array<[string, StoredAsset | StoredSource]> = [];
-    for (const id of new Set(sheet.designs.map((d) => d.assetId))) {
+    for (const id of usedAssetIds(sheet, assets)) {
       const a = assets.get(id);
       if (!a) continue;
       const source = a.vector && SOURCE_PREFIX + a.vector.sourceId;
@@ -186,13 +189,22 @@ export function createAutosave(
         if (s && s.blob instanceof Blob) sources.set(s.id, s.blob);
       }
       const assets = new Map<string, ImageAsset>();
+      const edits = new Map<string, unknown>();
       for (const k of all.filter((key) => key.startsWith(ASSET_PREFIX))) {
         const a = (await get(k, store())) as StoredAsset | undefined;
-        if (a && a.blob instanceof Blob) assets.set(a.id, fromStored(a, sources));
+        if (!a || !(a.blob instanceof Blob)) continue;
+        assets.set(a.id, fromStored(a, sources));
+        if (a.edit !== undefined) edits.set(a.id, a.edit);
+      }
+      const editsDropped = restoreEdits(assets, edits);
+      // Store the image without the edit it lost, so this is reported once, not on every load.
+      for (const id of edits.keys()) {
+        const a = assets.get(id);
+        if (a && !a.edit) await set(ASSET_PREFIX + id, toStored(a), store());
       }
       // One unusable design (malformed, or its image is gone) never loses the rest of the sheet.
       const { sheet, dropped } = validateSheetLenient(stored.sheet, new Set(assets.keys()));
-      return { sheet, assets, dropped, recent: readRecentLink(stored) };
+      return { sheet, assets, dropped, editsDropped, recent: readRecentLink(stored) };
     },
 
     setRecent(link) {

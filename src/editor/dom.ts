@@ -37,6 +37,12 @@ const PATHS: Record<string, string> = {
   resize: 'M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7',
   list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
   sheet: 'M6 3h12v18H6zM9 7h6M9 11h6M9 15h3',
+  photo: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M16 8.5v.01',
+  crop: 'M6 2v14h14M2 6h14v14',
+  adjust: 'M4 6h9M17 6h3M15 4v4M4 12h3M11 12h9M9 10v4M4 18h11M19 18h1M17 16v4',
+  history: 'M3 12a9 9 0 1 0 2.6-6.4L3 8M3 3v5h5M12 7v5l3 2',
+  compare: 'M12 3v18M4 5h16v14H4z',
+  check: 'M5 12.5l4.5 4.5L19 7.5',
 };
 
 /** An inline SVG icon (stroke style). Unknown names render nothing. */
@@ -168,6 +174,7 @@ export function confirmDialog(
   message: string,
   confirmLabel: string,
   danger = false,
+  cancelLabel = 'Cancel',
 ): Promise<boolean> {
   const dialog = byId<HTMLDialogElement>('confirm-dialog');
   dialog.replaceChildren(
@@ -175,12 +182,17 @@ export function confirmDialog(
       'div',
       { class: 'dialog-body' },
       el('h2', { text: title }),
-      el('p', { class: 'lead', text: message }),
+      message ? el('p', { class: 'lead', text: message }) : null,
     ),
     el(
       'form',
       { method: 'dialog', class: 'dialog-actions' },
-      el('button', { class: 'btn btn-outline', value: 'cancel', type: 'submit', text: 'Cancel' }),
+      el('button', {
+        class: 'btn btn-outline',
+        value: 'cancel',
+        type: 'submit',
+        text: cancelLabel,
+      }),
       el('button', {
         class: `btn ${danger ? 'btn-danger' : 'btn-primary'}`,
         value: 'ok',

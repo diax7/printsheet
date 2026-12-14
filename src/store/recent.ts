@@ -23,6 +23,7 @@ import { filmLengthMm } from '@/model/pages';
 import { validateSheetLenient } from '@/model/validate';
 import type { ImageAsset, Sheet } from '@/model/types';
 import { formatVersion, PROJECT_VERSION } from '@/store/project-file';
+import { restoreEdits } from '@/store/used-assets';
 import {
   ASSET_PREFIX,
   fromStored,
@@ -140,6 +141,8 @@ export interface Recent {
     sheet: Sheet;
     assets: Map<string, ImageAsset>;
     dropped: number;
+    /** Edits left off because they were broken or their original was gone. */
+    editsDropped: number;
   }>;
   rename(id: string, name: string): Promise<void>;
   remove(id: string): Promise<void>;
@@ -236,14 +239,17 @@ export function createRecent(kv: KeyValue, withLock: WithLock): Recent {
         if (key.startsWith(SOURCE_PREFIX) && s?.blob instanceof Blob) sources.set(s.id, s.blob);
       });
       const assets = new Map<string, ImageAsset>();
+      const edits = new Map<string, unknown>();
       header.keys.forEach((key, i) => {
         const a = values[i] as StoredAsset | undefined;
         if (key.startsWith(ASSET_PREFIX) && a?.blob instanceof Blob) {
           assets.set(a.id, fromStored(a, sources));
+          if (a.edit !== undefined) edits.set(a.id, a.edit);
         }
       });
+      const editsDropped = restoreEdits(assets, edits);
       const { sheet, dropped } = validateSheetLenient(record.sheet, new Set(assets.keys()));
-      return { header, sheet, assets, dropped };
+      return { header, sheet, assets, dropped, editsDropped };
     });
   }
 
