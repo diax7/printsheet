@@ -281,6 +281,25 @@ async function main(): Promise<void> {
       return [255, 120, 0, Math.max(0, Math.round(200 * (1 - (r - 100) / 180)))];
     }),
   );
+  // The glow again, with faint 3 × 3 specks around it: a wide soft area and stray dust.
+  writeFileSync(
+    join(OUT, 'glow-specks.png'),
+    png(600, 600, (x, y) => {
+      const r = Math.hypot(x - 300, y - 300);
+      if (r <= 100) return [255, 120, 0, 255];
+      if (r > 290 && x % 50 < 3 && y % 50 < 3) return [255, 120, 0, 30];
+      return [255, 120, 0, Math.max(0, Math.round(200 * (1 - (r - 100) / 180)))];
+    }),
+  );
+  // A solid square with faint 3 × 3 specks around it, as a background removal leaves them.
+  writeFileSync(
+    join(OUT, 'specks.png'),
+    png(400, 400, (x, y) => {
+      if (x >= 100 && x < 300 && y >= 100 && y < 300) return [30, 90, 200, 255];
+      const speck = x % 40 < 3 && y % 40 < 3 && (x < 80 || x >= 320 || y < 80 || y >= 320);
+      return speck ? [30, 90, 200, 30] : [0, 0, 0, 0];
+    }),
+  );
   // An L, 900 px square with arms 180 px thick: three quarters of its rectangle is empty, so two
   // of them nest when the cutting gap is measured between real shapes.
   writeFileSync(

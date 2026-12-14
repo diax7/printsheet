@@ -3,7 +3,7 @@
  * edit is a recipe of steps on the root original; the editor keeps its own undo of that recipe,
  * and nothing touches the sheet until Done, which is one step of the sheet's undo.
  */
-import { byId, confirmDialog, el, toast } from '@/editor/dom';
+import { byId, confirmDialog, dismissActionToasts, el, toast } from '@/editor/dom';
 import { setHalftone } from '@/model/ops';
 import type { Design, ImageAsset, Sheet } from '@/model/types';
 import { openSession, type EditorWorker } from '@/photo/client';
@@ -11,8 +11,9 @@ import { decodeTiled } from '@/photo/decode';
 import { finishEdit } from '@/photo/done';
 import { clearSession, loadSession, saveSession } from '@/photo/session';
 import { resultFrame, type Size } from '@/photo/frame';
+import { strokesFit } from '@/photo/ops/brush';
 import type { HalftoneSettings } from '@/photo/halftone';
-import type { EditStep, StepResult } from '@/photo/types';
+import { MAX_EDIT_STEPS, type EditStep, type StepResult } from '@/photo/types';
 import { renderHistory, stepLabel, type HistoryActions } from '@/photo/ui/history';
 import { buildLayout, type EditorLayout } from '@/photo/ui/layout';
 import { createStage, type StageView } from '@/photo/ui/stage';
@@ -24,14 +25,18 @@ import { edgesTool } from '@/photo/ui/tools/edges';
 import { halftoneTool } from '@/photo/ui/tools/halftone';
 import { knockoutTool } from '@/photo/ui/tools/knockout';
 import { transparencyTool } from '@/photo/ui/tools/transparency';
+import { eraseTool } from '@/photo/ui/tools/erase';
+import { fixTool } from '@/photo/ui/tools/fix-for-print';
 import type { Store } from '@/store/store';
 
 export const PHOTO_TOOLS: readonly Tool[] = [
+  fixTool,
   cropTool,
   backgroundTool,
   edgesTool,
   knockoutTool,
   transparencyTool,
+  eraseTool,
   adjustTool,
   halftoneTool,
 ];
@@ -130,6 +135,23 @@ interface OpenTool {
   panel: ToolPanel;
   /** The History step being edited, or null for a new step at the end. */
   index: number | null;
+}
+
+/** A panel's step or steps, as a list. */
+const listOf = (steps: EditStep | EditStep[] | null): EditStep[] =>
+  steps === null ? [] : Array.isArray(steps) ? steps : [steps];
+
+/** The undo name for what an open tool applies; `halftone` is the halftone after it, if changed. */
+function appliedLabel(
+  open: OpenTool,
+  added: EditStep[],
+  halftone: { changed: boolean; on: boolean },
+): string {
+  if (open.index !== null) return `Edit ${open.tool.label}`;
+  const [first] = added;
+  if (first && added.length === 1 && !halftone.changed) return stepLabel(first);
+  if (added.length > 0) return open.tool.label;
+  return halftone.on ? 'Halftone' : 'Remove halftone';
 }
 
 let current: PhotoEditor | null = null;
@@ -329,6 +351,14 @@ class PhotoEditor {
   }
 
   private valid(next: readonly EditStep[]): boolean {
+    if (next.length > MAX_EDIT_STEPS) {
+      toast(`An edit holds at most ${MAX_EDIT_STEPS} steps. Remove some in History.`, 'error');
+      return false;
+    }
+    if (!strokesFit(next, this.rootSize.w, this.rootSize.h)) {
+      toast('This edit has as many brush strokes as it can hold. Remove some in History.', 'error');
+      return false;
+    }
     try {
       resultFrame(next, this.rootSize);
       return true;
@@ -355,8 +385,8 @@ class PhotoEditor {
   private pending(): boolean {
     const panel = this.open?.panel;
     if (!panel) return false;
-    if (panel.halftone) return !sameHalftone(panel.halftone(), this.halftone);
-    return panel.apply() !== null;
+    if (listOf(panel.apply()).length > 0) return true;
+    return panel.halftone ? !sameHalftone(panel.halftone(), this.halftone) : false;
   }
 
   private undo(): void {
@@ -396,9 +426,9 @@ class PhotoEditor {
     if (this.shown !== null) {
       list = this.steps.slice(0, this.shown);
     } else if (this.open) {
-      const pending = this.open.panel.preview();
-      list = pending ? [...this.before(), pending] : this.before();
-      isBase = !pending;
+      const pending = listOf(this.open.panel.preview());
+      list = [...this.before(), ...pending];
+      isBase = pending.length === 0;
     }
     // Dots show with the finished recipe and in Halftone; a pixel tool works on the plain photo.
     const settings = this.shown === null ? this.shownHalftone() : null;
@@ -493,6 +523,8 @@ class PhotoEditor {
     this.shown = null;
     this.base = null;
     const before = index === null ? this.steps : this.steps.slice(0, index);
+    // Null while the tool opens: a late answer from a closed tool must not touch the next one.
+    let opened: ToolPanel | null = null;
     const ctx: ToolContext = {
       before,
       editing: index === null ? null : (this.steps[index] ?? null),
@@ -510,16 +542,31 @@ class PhotoEditor {
         this.session
           ? this.session.softCount(before)
           : Promise.reject(new Error('The photo is still opening.')),
+      fixes: () =>
+        this.session
+          ? this.session.fixes(before, {
+              pxPerMm: 1 / this.mmPerRootPx,
+              halftone: this.halftone !== null,
+            })
+          : Promise.reject(new Error('The photo is still opening.')),
       showShirt: (hex) => this.showShirt(hex),
+      setApplyReady: (ready) => {
+        if (opened === null || this.open?.panel === opened) this.ui.toolApply.disabled = !ready;
+      },
       openTool: (id) => this.switchTool(id),
     };
-    this.open = { tool, panel: tool.open(ctx), index };
+    opened = tool.open(ctx);
+    this.open = { tool, panel: opened, index };
     const { ui } = this;
     ui.toolTitle.textContent = index === null ? tool.label : `Edit ${tool.label}`;
     ui.toolBody.replaceChildren(this.open.panel.controls);
     ui.toolPanel.hidden = false;
     ui.root.classList.add('has-tool');
-    this.stage.setGestures({ pans: tool.pans, holdCompares: tool.pans });
+    this.stage.setGestures({
+      pans: tool.pans,
+      holdCompares: tool.pans,
+      doubleTap: tool.doubleTap !== false,
+    });
     this.render();
     this.refresh();
   }
@@ -542,6 +589,7 @@ class PhotoEditor {
     this.open?.panel.dispose?.();
     this.open = null;
     this.base = null;
+    this.ui.toolApply.disabled = false;
     this.ui.toolPanel.hidden = true;
     this.ui.toolBody.replaceChildren();
     this.ui.root.classList.remove('has-tool');
@@ -554,41 +602,38 @@ class PhotoEditor {
     this.refresh();
   }
 
-  /** Adds (or puts back) the open tool's step; false when the result would be empty. */
+  /**
+   * Adds (or puts back) the open tool's steps, with its halftone if it has one, as one undoable
+   * change; false when the result would be refused.
+   */
   private applyTool(): boolean {
     const open = this.open;
     if (!open) return true;
     commitTyping(this.ui.toolBody);
-    if (open.panel.halftone) return this.applyHalftone(open.panel.halftone());
-    const step = open.panel.apply();
-    let next = this.steps;
-    if (open.index !== null) {
-      next = step ? this.steps.with(open.index, step) : this.steps.toSpliced(open.index, 1);
-    } else if (step) {
-      next = [...this.steps, step];
-    }
+    const added = listOf(open.panel.apply());
+    const halftone = open.panel.halftone ? open.panel.halftone() : this.halftone;
+    const next = this.withApplied(open.index, added);
     if (!this.valid(next)) return false;
     this.closeTool();
-    const label = open.index === null && step ? stepLabel(step) : `Edit ${open.tool.label}`;
-    if (next === this.steps) this.refresh();
-    else this.change(next, label);
+    const changed = !sameHalftone(halftone, this.halftone);
+    if (next === this.steps && !changed) this.refresh();
+    else this.change(next, appliedLabel(open, added, { changed, on: halftone !== null }), halftone);
     return true;
   }
 
-  /** Closes the Halftone tool, keeping its settings as one undoable change. */
-  private applyHalftone(next: HalftoneSettings | null): boolean {
-    this.closeTool();
-    if (sameHalftone(next, this.halftone)) this.refresh();
-    else this.change(this.steps, next ? 'Halftone' : 'Remove halftone', next);
-    return true;
+  /** The recipe with `added` at the end, or for a History edit its first step in place. */
+  private withApplied(index: number | null, added: EditStep[]): EditStep[] {
+    if (index === null) return added.length > 0 ? [...this.steps, ...added] : this.steps;
+    const [step] = added;
+    return step ? this.steps.with(index, step) : this.steps.toSpliced(index, 1);
   }
 
   /** A tool's own button (Rotate, Flip): its pending step first, then the new steps. */
   private commitFromTool(added: EditStep[], label: string): void {
     const open = this.open;
     if (!open) return;
-    const pending = open.index === null ? open.panel.apply() : null;
-    const next = [...this.steps, ...(pending ? [pending] : []), ...added];
+    const pending = open.index === null ? listOf(open.panel.apply()) : [];
+    const next = [...this.steps, ...pending, ...added];
     if (!this.valid(next)) return;
     this.closeTool();
     this.change(next, label);
@@ -704,6 +749,7 @@ export async function openPhotoEditor(deps: PhotoEditorDeps): Promise<void> {
     toast('The original of this image is missing, so it cannot be edited.', 'error');
     return;
   }
+  dismissActionToasts();
   const editor = new PhotoEditor(deps.store, design, asset, root, deps.resume);
   current = editor;
   try {

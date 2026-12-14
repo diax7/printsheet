@@ -15,7 +15,6 @@
  */
 import { validateSheetLenient } from '@/model/validate';
 import { restoreEdits, usedAssetIds } from '@/store/used-assets';
-import { PIXEL_TOOLS } from '@/photo/types';
 import { isFileFormat } from '@/image/format';
 import {
   MAX_SIZE_MM,
@@ -35,19 +34,33 @@ export const PROJECT_MAGIC = 'PSHEET01';
  * Version 4 marks photo edits, whose originals older copies would drop when they clean up.
  * Version 5 marks halftoned designs: a version 4 copy reads designs field by field, so it would
  * open the file without a word and print the soft parts as haze.
+ * Version 6 marks the clean-up steps and version 7 the brush, tapped area and specks: an older copy
+ * refuses a step tool it does not know, so it says the file is newer instead.
  */
-export const PROJECT_VERSION = 6;
+export const PROJECT_VERSION = 7;
 
 /** The photo edit steps version 6 added; a version 5 build would refuse their tools. */
-const CLEAN_UP_TOOLS: ReadonlySet<string> = new Set(PIXEL_TOOLS);
+const CLEAN_UP_TOOLS: ReadonlySet<string> = new Set([
+  'background',
+  'edges',
+  'knockout',
+  'transparency',
+]);
+
+/** The steps version 7 added; a version 6 build would refuse them. */
+const BRUSH_TOOLS: ReadonlySet<string> = new Set(['brush', 'area', 'specks']);
 
 /**
- * The lowest version that holds this sheet: 6 with a clean-up step, 5 with a halftone, 4 with a
+ * The lowest version that holds this sheet: 7 with a brush stroke, a tapped area or specks, 6 with a
+ * clean-up step, 5 with a halftone, 4 with a
  * photo edit, 3 with a vector design, 2 for a split job, else 1.
  */
 export function formatVersion(sheet: Sheet, assets: ReadonlyMap<string, ImageAsset>): number {
   const edits = sheet.designs.map((d) => assets.get(d.assetId)?.edit?.steps ?? []);
-  if (edits.some((steps) => steps.some((s) => CLEAN_UP_TOOLS.has(s.tool)))) return 6;
+  const uses = (tools: ReadonlySet<string>): boolean =>
+    edits.some((steps) => steps.some((s) => tools.has(s.tool)));
+  if (uses(BRUSH_TOOLS)) return 7;
+  if (uses(CLEAN_UP_TOOLS)) return 6;
   if (sheet.designs.some((d) => d.halftone)) return 5;
   if (sheet.designs.some((d) => assets.get(d.assetId)?.edit)) return 4;
   if (sheet.designs.some((d) => assets.get(d.assetId)?.vector)) return 3;

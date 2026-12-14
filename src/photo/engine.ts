@@ -6,6 +6,7 @@
 import { encodePng } from '@/export/png-stream';
 import { sha256 } from '@/image/hash';
 import { clearFaintPixels, hasTransparentPixelsIn, trimBounds } from '@/image/trim';
+import { planFixes, type Fix, type FixFacts } from '@/photo/fix-for-print';
 import { maskFromRgba, type MaskCells } from '@/model/mask';
 import { screenInPlace, type HalftoneSettings } from '@/photo/halftone';
 import { downscale } from '@/photo/ops/geometry';
@@ -50,6 +51,7 @@ interface Scaled {
 export class PhotoEngine {
   private readonly scaled = new Map<PreviewQuality, Scaled>();
   private counted: { key: string; count: SoftCount } | null = null;
+  private planned: { key: string; fixes: Fix[] } | null = null;
 
   constructor(private readonly root: Rgba) {}
 
@@ -86,11 +88,23 @@ export class PhotoEngine {
     // phone, so the last answer is kept.
     const key = JSON.stringify(steps);
     if (this.counted?.key === key) return this.counted.count;
-    const { data } = replay(this.root, steps, { scale: 1 }).image;
-    clearFaintPixels(data);
-    const count = softCount({ width: 1, height: data.length / 4, data });
+    const { image } = replay(this.root, steps, { scale: 1 });
+    clearFaintPixels(image.data);
+    const count = softCount(image);
     this.counted = { key, count };
     return count;
+  }
+
+  /**
+   * What Fix for print proposes for the recipe, read at full size (see `planFixes`). The last
+   * answer is kept, so opening the tool again on the same steps is instant.
+   */
+  fixes(steps: readonly EditStep[], facts: FixFacts): Fix[] {
+    const key = JSON.stringify([steps, facts]);
+    if (this.planned?.key === key) return this.planned.fixes;
+    const fixes = planFixes(replay(this.root, steps, { scale: 1 }).image, facts);
+    this.planned = { key, fixes };
+    return fixes;
   }
 
   /**

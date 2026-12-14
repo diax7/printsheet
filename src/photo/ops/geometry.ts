@@ -40,6 +40,26 @@ function orientInPlace(img: Rgba, o: Orientation): Rgba {
 }
 
 /**
+ * For an image `w` × `h` turned and mirrored by `o`, where each output pixel (x, y) came from in
+ * the source, as whole pixels: the same map `orient` moves pixels by.
+ */
+export function orientSource(
+  o: Orientation,
+  w: number,
+  h: number,
+): (x: number, y: number) => [number, number] {
+  if (swapsAxes(o)) {
+    // The output is h × w; see `orient` for the centres.
+    const b = o[1];
+    const c = o[2];
+    return (x, y) => [c * (y + 0.5 - w / 2) + w / 2 - 0.5, b * (x + 0.5 - h / 2) + h / 2 - 0.5];
+  }
+  const mx = o[0] === -1;
+  const my = o[3] === -1;
+  return (x, y) => [mx ? w - 1 - x : x, my ? h - 1 - y : y];
+}
+
+/**
  * The image turned and mirrored by `o`. With o = [0, b, c, 0] an output point (u', v') comes from
  * (c·v', b·u') in the source, all measured from the centres.
  */

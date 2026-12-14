@@ -22,6 +22,9 @@ async function handle(
     return { result, transfer: [result.image.data.buffer] };
   }
   if (request.type === 'count') return { result: engine.softCount(request.steps), transfer: [] };
+  if (request.type === 'fixes') {
+    return { result: engine.fixes(request.steps, request.facts), transfer: [] };
+  }
   const result = await engine.finish(request.steps);
   return { result, transfer: [result.mask.cells.buffer] };
 }

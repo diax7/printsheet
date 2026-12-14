@@ -50,6 +50,8 @@ async function openEditor(page: Page, image = 'f-shape.png'): Promise<void> {
   }
   await expect(page.locator('.pe')).toBeVisible();
   await expect(page.locator('.pe-busy')).toBeHidden();
+  // The sheet's offer to remove backgrounds would cover the editor's controls: it closes.
+  await expect(page.locator('.toast.has-action')).toHaveCount(0);
 }
 
 /** Selects the first design and opens the editor on it again. */
@@ -156,6 +158,41 @@ async function stagePointWhere(
   }, colour);
   if (!point) throw new Error(`no stage pixel near ${colour.join(', ')}`);
   return point;
+}
+
+/**
+ * The page point over a square image at fractions of its size, with the stage at Fit: the
+ * image is centred with a 16 px margin on its shorter side.
+ */
+async function stageAt(page: Page, fx: number, fy: number): Promise<{ x: number; y: number }> {
+  const box = await page.locator('.pe-canvas').boundingBox();
+  if (!box) throw new Error('no stage canvas');
+  const side = Math.min(box.width, box.height) - 32;
+  const left = box.x + (box.width - side) / 2;
+  const top = box.y + (box.height - side) / 2;
+  return { x: left + side * fx, y: top + side * fy };
+}
+
+/** The stage's pixel over a square image at fractions of its size, with the stage at Fit. */
+async function imagePixel(page: Page, fx: number, fy: number): Promise<number[]> {
+  const box = await page.locator('.pe-canvas').boundingBox();
+  if (!box) throw new Error('no stage canvas');
+  const at = await stageAt(page, fx, fy);
+  return stagePixel(page, (at.x - box.x) / box.width, (at.y - box.y) / box.height);
+}
+
+/** One mouse drag across the stage, from and to fractions of the image. */
+async function dragOnStage(
+  page: Page,
+  from: [number, number],
+  to: [number, number],
+): Promise<void> {
+  const a = await stageAt(page, ...from);
+  const b = await stageAt(page, ...to);
+  await page.mouse.move(a.x, a.y);
+  await page.mouse.down();
+  await page.mouse.move(b.x, b.y, { steps: 12 });
+  await page.mouse.up();
 }
 
 for (const size of [
@@ -720,5 +757,192 @@ for (const size of [
       // The disc's opaque middle prints white ink.
       await expect.poll(() => stagePixel(page, 0.5, 0.5)).toEqual([255, 255, 255, 255]);
     });
+
+    test('Erase and Restore: each drag is one step, and Restore brings back what Background took', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'white-logo.png');
+      await page.locator('.pe-tool-btn[data-tool="background"]').click();
+      await expect(page.locator('.pe-hex')).toHaveValue('#ffffff');
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-tool-btn[data-tool="erase"]').click();
+      const mode = (value: string) =>
+        page.locator(`[data-group="pe-erase-mode"][data-value="${value}"]`);
+      await expect(mode('erase')).toHaveAttribute('aria-checked', 'true');
+      // Across the bottom of the ring, then back over the cleared middle with Restore.
+      const ringY = 0.5 + 110 / 400;
+      await dragOnStage(page, [0.47, ringY], [0.53, ringY]);
+      await mode('restore').click();
+      await dragOnStage(page, [0.47, 0.5], [0.53, 0.5]);
+      // The tool reopened after each stroke, keeping its mode.
+      await expect(mode('restore')).toHaveAttribute('aria-checked', 'true');
+      await shot(page, `${size.name}-erase`);
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      const recipe = (await edits(page))[after?.assetId ?? ''];
+      expect(recipe?.steps).toMatchObject([
+        { tool: 'background' },
+        { tool: 'brush', mode: 'erase' },
+        { tool: 'brush', mode: 'restore' },
+      ]);
+      expect(await assetAlpha(page, after?.assetId ?? '', [[0.5, 0.5], RING])).toEqual([255, 0]);
+      expect(errors).toEqual([]);
+    });
+
+    test('Tap area clears only the tapped region, and two quick taps keep the zoom', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'white-logo.png');
+      await page.locator('.pe-tool-btn[data-tool="erase"]').click();
+      await page.locator('[data-group="pe-erase-mode"][data-value="area"]').click();
+      await expect(page.locator('#pe-erase-tolerance')).toBeVisible();
+      const zoom = await page.locator('.pe .zoom-value').textContent();
+      const middle = await stageAt(page, 0.5, 0.5);
+      const corner = await stageAt(page, 0.05, 0.05);
+      await page.mouse.click(middle.x, middle.y);
+      await page.mouse.click(corner.x, corner.y);
+      await expect(page.locator('.pe .zoom-value')).toHaveText(zoom ?? '');
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      const recipe = (await edits(page))[after?.assetId ?? ''];
+      expect(recipe?.steps).toMatchObject([
+        { tool: 'area', colour: '#ffffff', tolerance: 15 },
+        { tool: 'area', colour: '#ffffff', tolerance: 15 },
+      ]);
+      // Both whites are gone and the ring stays: the image is trimmed to the ring.
+      expect(await assetAlpha(page, after?.assetId ?? '', [[0.5, 0.5], RING])).toEqual([0, 255]);
+      expect(errors).toEqual([]);
+    });
+
+    test('Fix for print removes faint specks and prints the glow as dots, in one undo', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'glow-specks.png');
+      const before = (await designs(page))[0];
+      await page.locator('.pe-tool-btn[data-tool="fix"]').click();
+      const fixes = page.locator('.pe-tool-body label.checkbox');
+      await expect(fixes.first()).toBeVisible();
+      await expect(fixes).toHaveText([
+        'Remove 43 faint specks',
+        'Print the soft parts as halftone dots',
+      ]);
+      await shot(page, `${size.name}-fix-for-print`);
+      await page.locator('.pe-apply').click();
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await expect(page.locator('.pe-step-pick')).toHaveCount(2);
+      await expect(page.locator('.pe-step-halftone')).toHaveText(/Halftone: Clean fades/);
+      // One undo takes the steps and the halftone off together.
+      await page.keyboard.press('Control+z');
+      await expect(page.locator('.pe-step-pick')).toHaveCount(1);
+      await expect(page.locator('.pe-step-halftone')).toHaveCount(0);
+      await page.keyboard.press('Control+Shift+z');
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      expect(after?.assetId).not.toBe(before?.assetId);
+      expect(after?.halftone).toMatchObject({ look: 'clean-fades', mode: 'soft' });
+      const recipe = (await edits(page))[after?.assetId ?? ''];
+      expect(recipe?.steps).toMatchObject([{ tool: 'specks', maxAlpha: 40 }]);
+      // The specks are gone, so the image is trimmed to the glow.
+      expect((after?.widthMm ?? 0) / (before?.widthMm ?? 1)).toBeLessThan(0.95);
+      expect(errors).toEqual([]);
+    });
+
+    test('Fix for print: a fix switched off shows its pixels again and is not applied', async ({
+      page,
+    }) => {
+      await openApp(page);
+      await openEditor(page, 'white-logo.png');
+      // White outside the ring, over a black stage so its removal shows.
+      await page.getByRole('button', { name: 'Black shirt' }).click();
+      const border = await imagePixel(page, 0.5, 0.06);
+      await page.locator('.pe-tool-btn[data-tool="fix"]').click();
+      const fix = page.locator('.pe-tool-body label.checkbox', {
+        hasText: 'Remove the white background',
+      });
+      await expect(fix).toBeVisible();
+      await expect.poll(() => imagePixel(page, 0.5, 0.06)).not.toEqual(border);
+      await fix.locator('input').uncheck();
+      await expect.poll(() => imagePixel(page, 0.5, 0.06)).toEqual(border);
+      // The edge clean-up only follows the background removal: it goes off with it.
+      const edge = page.locator('.pe-tool-body label.checkbox', { hasText: 'Clean the edge' });
+      await expect(edge.locator('input')).toBeDisabled();
+      await page.locator('.pe-apply').click();
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      // Only the Original row: nothing was added.
+      await expect(page.locator('.pe-step-pick')).toHaveCount(1);
+    });
+
+    test('Fix for print removes faint specks; a clean image has nothing to fix', async ({
+      page,
+    }) => {
+      const errors = collectErrors(page);
+      await openApp(page);
+      await openEditor(page, 'specks.png');
+      await page.locator('.pe-tool-btn[data-tool="fix"]').click();
+      await expect(page.locator('.pe-tool-body label.checkbox')).toHaveText([
+        'Remove 64 faint specks',
+      ]);
+      await page.locator('.pe-apply').click();
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await expect(page.locator('.pe-step-pick', { hasText: 'Remove faint specks' })).toHaveCount(
+        1,
+      );
+      // Specks come only from Fix for print: History can remove the step but not open it.
+      await expect(page.getByRole('button', { name: /^Edit Remove faint specks/ })).toHaveCount(0);
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await page.locator('.pe-tool-btn[data-tool="fix"]').click();
+      await expect(page.locator('.pe-tool-body .pe-readout')).toHaveText('Nothing to fix');
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      // Only the square is left: the specks are gone and the image is trimmed to it.
+      expect(await softPixels(page, after?.assetId ?? '')).toBe(0);
+      expect(after?.widthMm ?? 0).toBeGreaterThan(0);
+      expect(errors).toEqual([]);
+    });
   });
 }
+
+test.describe('Erase on a touch phone', () => {
+  test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+
+  test('a second finger cancels the stroke and adds nothing', async ({ page }) => {
+    const errors = collectErrors(page);
+    await openApp(page);
+    await openEditor(page, 'white-logo.png');
+    await page.locator('.pe-tool-btn[data-tool="erase"]').click();
+    const a = await stageAt(page, 0.4, 0.3);
+    const b = await stageAt(page, 0.6, 0.3);
+    const cdp = await page.context().newCDPSession(page);
+    const touch = (type: string, points: Array<{ x: number; y: number }>) =>
+      cdp.send('Input.dispatchTouchEvent', {
+        type: type as 'touchStart',
+        touchPoints: points.map((p, id) => ({ x: p.x, y: p.y, id })),
+      });
+    await touch('touchStart', [a]);
+    await touch('touchMove', [{ x: a.x + 20, y: a.y }]);
+    await touch('touchStart', [{ x: a.x + 20, y: a.y }, b]);
+    await touch('touchMove', [
+      { x: a.x + 10, y: a.y },
+      { x: b.x + 10, y: b.y },
+    ]);
+    await touch('touchEnd', [{ x: a.x + 10, y: a.y }]);
+    await touch('touchEnd', []);
+    // Nothing was added, so leaving the tool and the editor asks nothing.
+    await page.getByRole('button', { name: 'Cancel this tool (Esc)' }).click();
+    await page.locator('.pe-done').click();
+    await expect(page.locator('.pe')).toHaveCount(0);
+    expect(Object.values(await edits(page)).every((e) => e === null)).toBe(true);
+    expect(errors).toEqual([]);
+  });
+});
