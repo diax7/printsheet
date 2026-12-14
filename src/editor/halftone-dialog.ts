@@ -67,8 +67,15 @@ export function shirtPicker(value: string, onChange: (hex: string) => void): HTM
   );
 }
 
-/** Opens the dialog for the designs `ids`; Apply commits one undo step. */
-export function openHalftoneDialog(store: Store, ids: readonly string[]): void {
+/**
+ * Opens the dialog for the designs `ids`; Apply commits one undo step. `onClose` runs once when
+ * it closes, by Apply or Cancel (the export preflight reopens the export dialog then).
+ */
+export function openHalftoneDialog(
+  store: Store,
+  ids: readonly string[],
+  onClose?: () => void,
+): void {
   const chosen = store.get().sheet.designs.filter((d) => ids.includes(d.id));
   const first = chosen[0];
   if (!first) return;
@@ -130,5 +137,6 @@ export function openHalftoneDialog(store: Store, ids: readonly string[]): void {
   });
   sync();
   dialog.replaceChildren(form);
+  if (onClose) dialog.addEventListener('close', onClose, { once: true });
   dialog.showModal();
 }

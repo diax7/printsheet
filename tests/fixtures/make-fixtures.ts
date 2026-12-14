@@ -289,6 +289,21 @@ async function main(): Promise<void> {
       return [255, 120, 0, Math.max(0, Math.round(200 * (1 - (r - 100) / 180)))];
     }),
   );
+  // Over the 2048 px screen preview, so the preflight confirms at full size: a wide glow, and
+  // 3 px dots at a 5 px pitch, hard at full size but soft once the preview resamples them.
+  writeFileSync(
+    join(OUT, 'glow-3000.png'),
+    png(3000, 3000, (x, y) => {
+      const r = Math.hypot(x - 1500, y - 1500);
+      if (r <= 500) return [255, 120, 0, 255];
+      return [255, 120, 0, Math.max(0, Math.round(200 * (1 - (r - 500) / 900)))];
+    }),
+  );
+  // 8192 px wide, so the 2048 px preview is a quarter: every preview pixel mixes dots and gaps.
+  writeFileSync(
+    join(OUT, 'dots-8192.png'),
+    png(8192, 1024, (x, y) => (x % 5 < 3 && y % 5 < 3 ? [20, 20, 20, 255] : [0, 0, 0, 0])),
+  );
   // The glow again, with faint 3 × 3 specks around it: a wide soft area and stray dust.
   writeFileSync(
     join(OUT, 'glow-specks.png'),

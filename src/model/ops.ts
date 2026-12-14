@@ -56,6 +56,17 @@ export function setHalftone(
   };
 }
 
+/** Sets the smallest dot of the halftone designs among `ids`, each keeping its other settings. */
+export function setMinDot(sheet: Sheet, ids: readonly string[], minDotMm: number): Sheet {
+  const chosen = new Set(ids);
+  return {
+    ...sheet,
+    designs: sheet.designs.map((d) =>
+      chosen.has(d.id) && d.halftone ? { ...d, halftone: { ...d.halftone, minDotMm } } : d,
+    ),
+  };
+}
+
 export function removeDesigns(sheet: Sheet, ids: readonly string[]): Sheet {
   const drop = new Set(ids);
   return { ...sheet, designs: sheet.designs.filter((d) => !drop.has(d.id)) };

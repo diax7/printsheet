@@ -13,7 +13,7 @@ import {
 } from '@/photo/ops/background';
 import { applyEdges, type EdgeSettings } from '@/photo/ops/edges';
 import { applySpecks, MAX_SPECK_AREA, type SpecksSettings } from '@/photo/ops/specks';
-import { softCount } from '@/photo/ops/transparency';
+import { softCount, type SoftCount } from '@/photo/ops/transparency';
 import type { EditStep, Rgba } from '@/photo/types';
 
 export type FixId = 'background' | 'fringe' | 'specks' | 'halftone';
@@ -91,6 +91,14 @@ function specksFix(img: Rgba, pxPerMm: number): Fix | null {
 }
 
 /**
+ * Whether soft pixels in wide areas (a glow, a fade) are a large enough share of the ink to
+ * print as haze. Fix for print and the export preflight both use it, so they agree.
+ */
+export function mostlyWideSoft(count: SoftCount): boolean {
+  return count.inked > 0 && count.wide / count.inked >= HALFTONE_WIDE_SHARE;
+}
+
+/**
  * Rule 4: wide soft areas left after rules 1 to 3, read as Done reads them. Edge rings (an
  * anti-aliased outline, the soft edge rule 1 makes) do not count: dots there would print a crisp
  * logo with dotted edges.
@@ -98,8 +106,7 @@ function specksFix(img: Rgba, pxPerMm: number): Fix | null {
 function halftoneFix(img: Rgba, facts: FixFacts): Fix | null {
   if (facts.halftone) return null;
   clearFaintPixels(img.data);
-  const { wide, inked } = softCount(img);
-  if (inked === 0 || wide / inked < HALFTONE_WIDE_SHARE) return null;
+  if (!mostlyWideSoft(softCount(img))) return null;
   return { id: 'halftone', label: 'Print the soft parts as halftone dots', steps: [] };
 }
 

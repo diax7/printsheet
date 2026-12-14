@@ -465,7 +465,14 @@ byId('arrange').addEventListener('click', () => {
   const { selection } = store.get();
   void arrange.run(selection.length > 1 ? selection : 'all');
 });
-byId('export').addEventListener('click', () => openExportDialog(store, getPrefs, setPrefs));
+byId('export').addEventListener('click', () =>
+  openExportDialog({
+    store,
+    getPrefs,
+    savePrefs: setPrefs,
+    editPhoto: (id) => void openPhotoEditor({ store, designId: id }),
+  }),
+);
 
 /* ---------- Project files ---------- */
 

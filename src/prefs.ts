@@ -35,6 +35,9 @@ export interface Prefs {
   smallestDotMm: number;
 }
 
+/** The range a calibrated screen can have, in CSS px per mm (about 25 to 500 DPI). */
+export const SCREEN_PX_PER_MM_RANGE = { min: 1, max: 20 } as const;
+
 /** The range a smallest dot can be set in, in mm. */
 export const MIN_DOT_RANGE = { min: 0.2, max: 1.5 } as const;
 
@@ -124,6 +127,34 @@ export function loadPrefs(): Prefs {
     },
     smallestDotMm: dotSize(r['smallestDotMm']),
   };
+}
+
+/**
+ * The screen calibration has its own key: it is a fact about this screen, saved from the Photo
+ * Editor, and the app's settings are written whole from the copy the page loaded at start.
+ */
+const SCREEN_KEY = 'printsheet:screen:v1';
+
+/** CSS px per mm on this screen, from the bank-card calibration, or null before it. */
+export function loadScreenPxPerMm(): number | null {
+  let v: unknown = null;
+  try {
+    v = JSON.parse(localStorage.getItem(SCREEN_KEY) ?? 'null');
+  } catch {
+    v = null;
+  }
+  const { min, max } = SCREEN_PX_PER_MM_RANGE;
+  return typeof v === 'number' && v >= min && v <= max ? v : null;
+}
+
+/** Saves the calibration; returns false when the browser refuses. */
+export function saveScreenPxPerMm(pxPerMm: number): boolean {
+  try {
+    localStorage.setItem(SCREEN_KEY, JSON.stringify(pxPerMm));
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function dotSize(v: unknown): number {

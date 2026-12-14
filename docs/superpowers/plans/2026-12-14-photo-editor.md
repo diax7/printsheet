@@ -1301,34 +1301,188 @@ empty.
 
 ---
 
-## Phase 6: preflight and print size (task level)
+## Phase 6: preflight and print size (detailed 2026-12-15)
 
-### Task 6.1: preflight before export
+**Goal:** before export, the dialog lists what will print badly and offers the one-click fix;
+in the Photo Editor, a "Print size" zoom shows the design at its real size on a calibrated
+screen.
 
-**Files:** `src/model/checks.ts` (new kinds), `src/editor/export-dialog.ts`.
+**Global constraints:** no new dependency; bundle under +150 KB for the whole editor (measure);
+the preflight never blocks export (blocking stays `exportBlocker` and `halftoneBlocker`); every
+row is one short line plus its buttons, no explainer text; complexity 8 or less per new function;
+files of saved projects do not change (no new stored field, so no version bump).
 
-**When it shows:** in the export dialog, when something is found. It never blocks: "Export
-anyway" is always there.
+### Task 6.1: preflight rows in the export dialog
 
-**Rows:**
-- Soft pixels that will print as haze, on designs without halftone, with Halftone and Make
-  solid.
-- No transparency, with "Open in the Photo Editor".
-- Dots below the smallest-dot preference.
-- "Halftone needs 300 DPI or more" for a 150 DPI PNG.
-- The existing sheet issues.
+**Files:** new `src/editor/preflight.ts` (rows and their facts), `src/editor/export-dialog.ts`
+(a `.preflight` list between the summary and the options), `tests/unit/preflight.test.ts`,
+e2e in `tests/e2e/export.spec.ts` (or the photo spec, where the glow fixture lives).
 
-**Test:** `a design with a glow shows the soft-pixels row and Halftone fixes it in one undo`.
+**Interfaces:**
+- `export type PreflightKind = 'soft' | 'no-transparency' | 'small-dots' | 'halftone-dpi' | 'sharpness' | 'too-close'`
+- `export interface PreflightRow { kind: PreflightKind; text: string; ids: string[] }`
+- `export function preflightRows(input: PreflightInput): PreflightRow[]` (pure). Input: the
+  sheet, assets, masks, the export options, `smallestDotMm` from prefs, and
+  `softAssets: ReadonlySet<string>` (asset ids found soft).
+- `export function findSoftAssets(assets: ImageAsset[], check: SoftCheck, signal: AbortSignal): Promise<Set<string>>`,
+  cached by asset id in a module `Map` (an asset's pixels never change). `SoftCheck` is
+  `{ screen(asset): Promise<boolean>; confirm(asset): Promise<boolean> }`, injected so unit tests
+  run without a browser; the real one reads the screen preview, then the full image.
 
-### Task 6.2: print-size view
+**Rows, in this order, each only when found (designs counted, copies of one image counted once
+per design):**
+1. `soft`: raster designs with no halftone whose image has wide soft areas: "N designs have
+   soft parts that print as haze." Buttons: **Halftone…** (closes the export dialog and opens
+   the sheet's Halftone dialog on those designs: one look, one undo) and, for one design,
+   **Edit photo** (closes the dialog and opens the Photo Editor on it). The plan's "Make solid"
+   is not a sheet action (it is a pixel step); Edit photo reaches it.
+   - *Fact, in two passes (CTO M1).* The rule is Fix for print's: faint haze cleared, then
+     `softCount`, `wide / inked ≥ HALFTONE_WIDE_SHARE`.
+     1. **Screen:** the asset's 2048 px screen preview. When the preview is the full image
+        (scale 1) its answer is final.
+     2. **Confirm:** an asset the screen flags at a smaller scale is checked at full size
+        (`decodeTiled` → `openSession` → `softCount([])` → `close`, the batch background path),
+        one asset at a time, in the worker.
+     - Why both: resampling turns fine hard texture (pre-screened dots, grunge) into wide partial
+       alpha. A false row would offer Halftone on art that is already screened, which makes
+       moiré.
+     - Vectors are skipped (no raster of their soft parts).
+   - *Cost and stop (CTO Minor 1).* One asset per task, with a `setTimeout(0)` between them. The
+     list refreshes as results arrive. The run takes the `AbortSignal` that `wireCancel` already
+     aborts when the dialog closes. It checks the signal between assets and before each
+     refresh, and closes any open session.
+2. `no-transparency`: "N designs have no transparent background." Button: **Edit photo** for one
+   design (Background tool is there). Same fact as the sheet's `no-transparency` issue.
 
-**Files:** `src/photo/ui/stage.ts` (the "Print size" zoom choice), `src/prefs.ts`
-(`screenPxPerMm`).
+   **Edit photo** (rows 1 and 2) goes to the first design in the row that the sheet's own Edit
+   photo would open: not locked, and `canEditPhoto` (not a vector). When there is none, the
+   button is not shown (CTO Minor 2).
 
-**Calibration:** the first use asks once to match a bank card outline (85.6 mm). It is saved,
-and can be redone under More.
+   **Halftone…** closes the export dialog and opens the Halftone dialog. When that closes
+   (Apply or Cancel), the export dialog opens again with the same options (CTO Minor 3).
+3. `small-dots`: designs whose `halftone.minDotMm` is below `prefs.smallestDotMm`: "N halftone
+   designs have dots smaller than your printer's smallest dot." Button: **Use X mm** (sets
+   `minDotMm` to the preference on those designs, one undo, list refreshes in place).
+4. `halftone-dpi`: PNG at 150 DPI with any halftone design: "Halftone needs 300 DPI or more."
+   Button: **Use 300 DPI** (sets the PNG DPI option, as the DPI row does, and runs the same
+   refresh). At 300 DPI a large halftone design may pass the screen-area limit, and the blocker
+   then shows. That is correct (CTO Minor 5), and one unit test pins it.
+5. `sharpness` and `too-close`: the existing sheet issues (`low-dpi`, `too-close`) as one row
+   each with their count; no button (the sheet shows which). `outside`, `off-sheet` and
+   `past-length` are not rows: they block or are already notes.
 
-**Test:** `at a saved 4 px per mm a 50 mm design shows 200 CSS px wide`.
+The summary's "N with warnings." stays as it is.
+
+**Tests (unit, pure `preflightRows`):**
+- `a soft raster design without halftone is a soft row; with halftone it is not`
+- `a vector design is never a soft row`
+- `two copies of one soft image count as two designs`
+- `a halftone with minDotMm below the preference is a small-dots row; at it, no row`
+- `PNG 150 DPI with a halftone design is a halftone-dpi row; 300 DPI or PDF, none`
+- `no rows on a clean sheet`
+- `findSoftAssets checks each asset once` (cache, counted through the injected check)
+- `a flag from the screen is not soft when the full-size check says no` (confirm decides)
+- `closing the dialog stops the check` (abort after the first asset; the check is not called
+  again)
+- `a 3 px dot grid shrunk 3x is flagged by softCount but not at full size`. This one is real
+  pixels: `softCount` runs on the grid and on a 3x box-shrink of it, through the same function
+  the screen uses.
+- `Edit photo picks the first unlocked raster design, and none when all are locked`
+- `blockerFor after Use 300 DPI blocks a halftone design past the screen area`
+
+**Tests (e2e, both sizes):**
+- `a design with a glow shows the soft row, and Halftone… applies a look in one undo`: add
+  `glow.png`, open Export, see the row, Halftone…, pick Clean fades, Apply; the design has a
+  halftone; one Undo takes it off; Export again shows no soft row.
+- `Use 300 DPI fixes the halftone DPI row`.
+- The glow test goes on through Halftone…: after Apply the export dialog is open again and
+  shows no soft row.
+
+### Task 6.2: print-size view and calibration
+
+**Files:** `src/photo/ui/stage.ts` (`setScale(pxPerImagePx)`), `src/photo/ui/screen.ts` and
+`layout.ts` (the zoom value becomes a menu button: Fit, 100%, Print size, Calibrate…),
+`src/prefs.ts` (`screenPxPerMm: number | null`, validated 1 to 20), new
+`src/photo/ui/calibrate.ts` (the calibration dialog), tests.
+
+**Behaviour:**
+- **Print size** sets the stage scale to `screenPxPerMm × mmPerRootPx` screen px per root px, so
+  the design shows at its printed size; the zoom label reads "Print size". Pinch, wheel or
+  +/- leave it (label returns to %). Key Ctrl+2.
+- **First use** with no saved `screenPxPerMm` opens the calibration first.
+- **Calibration (CTO M2: upright):** a bank card outline drawn upright, 53.98 mm wide and
+  85.6 mm tall, with rounded corners.
+  - At an iPhone's real scale (about 6.1 CSS px per mm), a card drawn lying down would be about
+    522 px wide, past a 390 px screen. Upright it is about 330 px.
+  - The width is set by a slider and −/+ buttons in 0.5 px steps, starting at the CSS default
+    (96 / 25.4 px per mm).
+  - Prompt: "Hold a bank card to the screen and match the outline."
+  - Save stores `width / 53.98` in prefs. Cancel keeps the old value.
+  - **Calibrate…** in the zoom menu redoes it.
+- **The scale is not clamped (CTO Nit 6).** `setScale` skips `zoomAround`'s lower clamp, so a
+  tiny print of a huge image still shows at its real size.
+- CSS px are used throughout; a browser zoom other than 100% changes CSS px and needs a new
+  calibration (the dialog says nothing about it; it is rare).
+
+**Tests:**
+- unit: `prefs keep a screenPxPerMm in 1 to 20 and drop anything else`
+- e2e: `at a saved 4 px per mm a 50 mm design shows 200 CSS px wide` (set the pref through
+  localStorage before load; the design's printed width set to 50 mm; measure the stage image's
+  CSS box within 1 px).
+- e2e: `Print size with no calibration asks first; Save keeps it; Calibrate… shows the saved
+  width`.
+- e2e at 390 px: `the card matched at 6.1 px per mm fits the width` (the slider set to 6.1 ×
+  53.98 px; the card's box is inside the dialog with no sideways overflow).
+
+### Task 6.3: the iPhone measurement fixtures
+
+**Files:** `tests/fixtures/make-iphone-fixtures.ts`, `package.json` script `fixtures:iphone`
+(not part of `npm run fixtures` or CI: the 100 MP file takes long to write). It writes
+`tests/fixtures/out/iphone/{25,50,100}mp.png` (git-ignored), each a soft-edged blob on clear.
+
+**Owner task (Dhia):** on his iPhone, open each in PrintSheet, Photo Editor, Upscale 2x where
+allowed, Done, and report which come back. Until then the limits stay as they are (16384 px a
+side, 100 MP; phones already get the lower halftone screen area). Phase 6 ships without waiting
+(owner away rule). **Trigger for the follow-up:** the day Dhia reports the result, the phone
+limit is set from it in its own small PR.
+
+### As built (2026-12-15)
+- **The calibration has its own storage key** (`printsheet:screen:v1`, through
+  `loadScreenPxPerMm` and `saveScreenPxPerMm` in `prefs.ts`), not a `Prefs` field. The app
+  writes its settings whole from the copy it loaded at start, so a field saved from the Photo
+  Editor would be overwritten.
+- **Every preflight button closes the export dialog first.** The ones that change the sheet or
+  the options (Use X mm, Use 300 DPI, and Halftone… once its dialog closes) open it again with
+  the same options and file name. The dialog never shows a sheet older than the store.
+- **The soft check is never cut off mid-way.** The abort is checked between assets, and the
+  asset in progress runs to its end, so every remembered answer is real.
+- **A check in progress is shared (CTO code review M1).** A dialog reopened while an earlier
+  run is still on an image waits for that check, so a phone never decodes the same image twice
+  at once. A unit test pins one confirm call and at most one at a time.
+- **A saved calibration is never lowered when Calibrate… opens.** The slider's max is at least
+  the saved width, and the card area scrolls.
+- **The dot-grid test shrinks 4x, not 3x.** A 3x box shrink of 5 px pitch dots keeps a solid
+  pixel every 5 preview pixels, so nothing is wide. 4x, like a preview's uneven scale, mixes
+  dots and gaps in every pixel.
+- **The e2e fixtures over 2048 px are** `glow-3000.png` and `dots-8192.png` (8192 × 1024, a
+  quarter-scale preview). Two mutations were checked: confirm returning false, and the screen
+  trusted without confirm. Each fails the test.
+- **The zoom value is now a menu button** (Fit, 100%, Print size, Calibrate…). It no longer
+  toggles between Fit and 100%; Ctrl+0, Ctrl+1 and Ctrl+2 do those directly. While a menu is
+  open, the editor ignores keys, so Escape closes the menu and not the editor.
+- **The slider's ends are whole half pixels,** because a range input steps from its minimum.
+
+### Review focus (Phase 6)
+1. An export dialog opened on a sheet of 50 distinct large images: the soft check must not
+   freeze the dialog (one asset per task) and must stop when the dialog closes.
+2. Halftone… on designs that include a locked copy. Lock covers position and size only, so
+   `setHalftone` changes every chosen design, locked ones included, and the row clears. Keep it
+   that way (CTO Minor 4).
+3. Print size on a design rotated or cropped in the editor: the scale uses `mmPerRootPx`, which
+   already holds through crops and upscale.
+4. A saved `screenPxPerMm` from a phone and a computer are separate (prefs are per browser).
+5. Phones: the zoom menu must fit at 390 px. The upright card (53.98 mm, about 330 CSS px at a
+   phone's real 6.1 px per mm) must fit the width.
 
 ---
 

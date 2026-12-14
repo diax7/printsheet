@@ -76,9 +76,12 @@ export function effectiveDpi(d: Design, asset: ImageAsset): number {
   return Math.min(dpiX, dpiY);
 }
 
+/** Under this a design prints blurry. */
+export const LOW_DPI = 150;
+
 export function dpiLevel(dpi: number): DpiLevel {
   if (dpi >= 300) return 'good';
-  if (dpi >= 150) return 'ok';
+  if (dpi >= LOW_DPI) return 'ok';
   return 'low';
 }
 
