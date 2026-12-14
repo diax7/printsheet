@@ -1,10 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { groupKey, MAX_QUANTITY } from '@/model/groups';
 import { createStore } from '@/store/store';
 import { DEFAULT_SETTINGS, MAX_DESIGNS, type Design, type Sheet } from '@/model/types';
 
 const toasts: string[] = [];
 vi.mock('@/editor/dom', () => ({ toast: (message: string) => toasts.push(message) }));
-const { flip, moveLeavingCopies, sheetFix, toggleLock } = await import('@/editor/actions');
+const { changeQuantity, flip, moveLeavingCopies, sheetFix, toggleLock } =
+  await import('@/editor/actions');
 
 function design(id: string, over: Partial<Design> = {}): Design {
   return {
@@ -120,5 +122,67 @@ describe('flip', () => {
     const store = createStore(sheetOf([design('a', { locked: true })]));
     flip(store, 'a', 'x');
     expect(store.get().sheet.designs[0]?.flipX).toBe(false);
+  });
+});
+
+describe('changeQuantity', () => {
+  const key = groupKey(design('a'));
+
+  it('three quick quantity changes undo in one step', () => {
+    let now = 1000;
+    const store = createStore(sheetOf([design('a')]), { now: () => now });
+    expect(changeQuantity(store, key, 2)).toBe(true);
+    now += 200;
+    expect(changeQuantity(store, key, 3)).toBe(true);
+    now += 200;
+    expect(changeQuantity(store, key, 4)).toBe(true);
+    expect(store.get().sheet.designs).toHaveLength(4);
+    store.undo();
+    expect(store.get().sheet.designs).toHaveLength(1);
+  });
+
+  it('new copies join the selection only when the whole group was selected', () => {
+    const store = createStore(sheetOf([design('a'), design('b', { xMm: 300 })]));
+    store.setSelection(['a']);
+    changeQuantity(store, key, 3);
+    expect(store.get().selection).toEqual(['a']);
+    store.setSelection(store.get().sheet.designs.map((d) => d.id));
+    changeQuantity(store, key, 5);
+    expect(store.get().selection).toHaveLength(5);
+  });
+
+  it('a typed 0, 1.5, NaN or more than MAX_QUANTITY above the count is refused', () => {
+    const store = createStore(sheetOf([design('a')]));
+    for (const bad of [0, 1.5, MAX_QUANTITY + 2, Number.NaN]) {
+      expect(changeQuantity(store, key, bad)).toBe(false);
+    }
+    expect(store.get().sheet.designs).toHaveLength(1);
+    expect(store.canUndo()).toBe(false);
+    expect(toasts.at(-1)).toBe(`Enter a quantity from 1 to ${MAX_QUANTITY + 1}.`);
+  });
+
+  it('minus keeps the copy that is selected, so the panel stays', () => {
+    const store = createStore(sheetOf([design('a'), design('b', { xMm: 300 })]));
+    store.setSelection(['b']);
+    expect(changeQuantity(store, key, 1)).toBe(true);
+    expect(store.get().selection).toEqual(['b']);
+  });
+
+  it('says why when locked copies stop it, and keeps them', () => {
+    const store = createStore(
+      sheetOf([design('a', { locked: true }), design('b', { xMm: 300, locked: true })]),
+    );
+    expect(changeQuantity(store, key, 1)).toBe(false);
+    expect(store.get().sheet.designs).toHaveLength(2);
+    expect(toasts.at(-1)).toBe('Locked copies were kept. Unlock them to lower the quantity.');
+  });
+
+  it('refuses at the design limit', () => {
+    const filler = Array.from({ length: MAX_DESIGNS - 1 }, (_, i) =>
+      design(`o${i}`, { assetId: 'other', widthMm: 1, heightMm: 1 }),
+    );
+    const store = createStore(sheetOf([design('a'), ...filler]));
+    expect(changeQuantity(store, key, 2)).toBe(false);
+    expect(toasts.at(-1)).toContain(`at most ${MAX_DESIGNS} designs`);
   });
 });

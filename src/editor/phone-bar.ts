@@ -8,6 +8,7 @@
  * both follow the same rules. Its More and Align are the same pop-up menus, opened upward from
  * the bar: they hold commands, while the sheets hold live controls (fields, swatches).
  */
+import { wholeGroup } from '@/model/groups';
 import {
   manyButtons,
   moreEntries,
@@ -97,14 +98,14 @@ function oneButtons(deps: ActionBarDeps, handlers: PhoneBarHandlers, d: Design):
       action: 'size',
       icon: 'resize',
       label: 'Size',
-      title: 'Size, angle, name and copies',
+      title: 'Size, angle, name and quantity',
       run: () => handlers.toggleSheet('size', 'size'),
     },
     {
       action: 'more',
       icon: 'more',
       label: 'More',
-      title: 'Flip, layer order, copies',
+      title: 'Flip, layer order, quantity',
       // The PC bar has Flip beside More; here it lives in More.
       menu: () => ({
         label: 'More actions',
@@ -146,7 +147,10 @@ function severalButtons(
           ...moreEntries(deps),
           SEPARATOR,
           {
-            label: 'Turning and Distribute…',
+            // Every copy of one row: its panel also holds the print's size and quantity.
+            label: wholeGroup(deps.store.get().sheet.designs, deps.store.get().selection)
+              ? 'Size, quantity and more…'
+              : 'Turning and Distribute…',
             icon: 'more',
             run: () => handlers.toggleSheet('size', 'more'),
           },

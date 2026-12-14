@@ -171,3 +171,17 @@ export async function arrange(
   await expect(done).toHaveCount(1, { timeout: 20_000 });
   await expect(page.locator('#arrange-dialog')).toBeHidden();
 }
+
+/** Click one design on the sheet (one copy, not its whole row in the list). */
+export async function clickDesign(page: Page, d: Design): Promise<void> {
+  const point = await page.evaluate(
+    ([x, y]) =>
+      (
+        window as unknown as {
+          __printsheet: { toClient(a: number, b: number): { x: number; y: number } };
+        }
+      ).__printsheet.toClient(x ?? 0, y ?? 0),
+    [d.xMm, d.yMm],
+  );
+  await page.mouse.click(point.x, point.y);
+}

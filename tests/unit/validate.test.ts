@@ -5,7 +5,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import { initialSize } from '@/model/geometry';
-import { placeCopies, MAX_COPIES } from '@/model/arrange';
+import { placeCopies } from '@/model/arrange';
+import { MAX_QUANTITY } from '@/model/groups';
 import { resizeKeepingCorner, roomForDesigns } from '@/model/ops';
 import {
   InvalidSheetError,
@@ -94,7 +95,7 @@ describe('everything the editor can produce reopens', () => {
       sheet = placeCopies(
         sheet,
         'd',
-        Math.min(MAX_COPIES, roomForDesigns(sheet)),
+        Math.min(MAX_QUANTITY, roomForDesigns(sheet)),
         () => `c${n++}`,
       ).sheet;
     }

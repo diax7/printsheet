@@ -19,6 +19,7 @@ import {
   arrange,
   assetBytes,
   chooseExport,
+  clickDesign,
   collectErrors,
   designs,
   downloadBytes,
@@ -174,7 +175,10 @@ test.afterEach(() => {
 async function buildCrossCheckSheet(page: Page): Promise<void> {
   await typeField(page, '#sheet-width', '15');
   await addImages(page, ['f-shape.png']);
-  for (let i = 0; i < 3; i++) await page.keyboard.press('Control+d');
+  await typeField(page, '#insp-width', '4');
+  // Four copies in free spots, each then picked on the sheet (its row would pick all four).
+  await typeField(page, '.design-item [data-part="qty-input"]', '4');
+  const ids = (await designs(page)).map((d) => d.id);
   // [angle, flip horizontally, flip vertically]
   const setups: Array<[number, boolean, boolean]> = [
     [0, false, false],
@@ -183,11 +187,12 @@ async function buildCrossCheckSheet(page: Page): Promise<void> {
     [30, false, true],
   ];
   for (const [i, [angle, flipX, flipY]] of setups.entries()) {
-    await page
-      .locator('.design-item')
-      .nth(setups.length - 1 - i)
-      .click();
-    await typeField(page, '#insp-width', '4');
+    const copy = (await designs(page)).find((d) => d.id === ids[i]);
+    if (!copy) throw new Error('missing copy');
+    // Nothing selected first, so the floating action bar cannot cover the copy.
+    await page.keyboard.press('Escape');
+    await clickDesign(page, copy);
+    await expect.poll(async () => (await state(page)).selection).toEqual([copy.id]);
     await typeField(page, '#insp-angle', String(angle));
     if (flipX) await page.getByRole('button', { name: 'Flip horizontally' }).click();
     if (flipY) await page.getByRole('button', { name: 'Flip vertically' }).click();

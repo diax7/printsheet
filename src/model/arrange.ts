@@ -1,5 +1,5 @@
 /**
- * Auto-arrange and add-copies, by bottom-left fill: each design goes to the highest, then
+ * Auto-arrange and placing copies, by bottom-left fill: each design goes to the highest, then
  * leftmost, free spot where its footprint keeps the cutting gap from everything already there.
  * Footprint boxes are compared, which is conservative for rotated designs (never closer than the
  * gap). Designs not being arranged (locked or unselected) are fixed obstacles.
@@ -20,9 +20,6 @@ interface Size {
 }
 
 const EPS = 1e-6;
-
-/** The most copies one "Add copies" can make; more is almost certainly a typing slip. */
-export const MAX_COPIES = 500;
 
 /** Move a design so its footprint's top-left lands on the spot. */
 function moveTo(d: Design, spot: Box): Design {
@@ -157,7 +154,7 @@ export function placeCopies(
 ): { sheet: Sheet; newIds: string[] } {
   const original = sheet.designs.find((d) => d.id === id);
   if (!original || count < 1) return { sheet, newIds: [] };
-  const copies = Array.from({ length: Math.min(count, MAX_COPIES) }, () => ({
+  const copies = Array.from({ length: count }, () => ({
     ...original,
     id: newId(),
     locked: false,

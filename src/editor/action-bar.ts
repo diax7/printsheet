@@ -2,7 +2,7 @@
  * The floating action bar by the selection (PC), so the common actions are next to the design
  * instead of in the side panel: Duplicate, Delete, Lock, Rotate 90°, Flip and More for one
  * design; Duplicate, Delete, Lock all, Align and More for several. More holds the rest (flip
- * vertically, layer order, copies, putting designs back on the sheet, Arrange selection) and also
+ * vertically, layer order, quantity, putting designs back on the sheet, Arrange selection) and also
  * opens on a right-click over a design.
  *
  * It sits in an overlay over the sheet, below the selection, and flips above it near the bottom
@@ -20,7 +20,8 @@ import type { Design } from '@/model/types';
 import { deleteUnlocked, duplicateSelected, flip, sheetFix, toggleLock } from '@/editor/actions';
 import { placeBar, type Rect } from '@/editor/bar-placement';
 import type { CanvasView } from '@/editor/canvas';
-import { openCopiesDialog } from '@/editor/copies-dialog';
+import { wholeGroup } from '@/model/groups';
+import { openQuantityDialog } from '@/editor/quantity';
 import { el, icon } from '@/editor/dom';
 import { closeMenu, isMenuOpenFrom, openMenu, SEPARATOR, type MenuEntry } from '@/editor/menu';
 import type { Store } from '@/store/store';
@@ -197,8 +198,18 @@ export function moreEntries(deps: ActionBarDeps): MenuEntry[] {
   const { store } = deps;
   const chosen = selected(store);
   const d = chosen[0];
+  const whole = wholeGroup(store.get().sheet.designs, store.get().selection);
   if (chosen.length > 1)
     return [
+      ...(whole
+        ? [
+            {
+              label: 'Quantity…',
+              icon: 'copies',
+              run: () => openQuantityDialog(store, whole.top.id),
+            },
+          ]
+        : []),
       {
         label: 'Arrange selection',
         icon: 'arrange',
@@ -223,7 +234,7 @@ export function moreEntries(deps: ActionBarDeps): MenuEntry[] {
     { label: 'Bring to front', icon: 'forward', run: () => order('front') },
     { label: 'Send to back', icon: 'back', run: () => order('bottom') },
     SEPARATOR,
-    { label: 'Add copies…', icon: 'copies', run: () => openCopiesDialog(store, d.id, d.name) },
+    { label: 'Quantity…', icon: 'copies', run: () => openQuantityDialog(store, d.id) },
     ...fixEntry(store, chosen),
   ];
 }

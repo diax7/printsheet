@@ -526,8 +526,11 @@ input[aria-invalid='true'] {
 
 .design-item {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas:
+    'pick flags'
+    'pick qty';
+  gap: 4px 8px;
   align-items: center;
   padding: 6px 8px;
   border-radius: var(--radius-m);
@@ -535,13 +538,128 @@ input[aria-invalid='true'] {
   border: 1px solid transparent;
 }
 
+/* The row's button: thumbnail, name and size; it chooses every copy of the row. */
+.design-pick {
+  grid-area: pick;
+  display: grid;
+  grid-template-columns: 40px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  border-radius: var(--radius-s);
+}
+
+.design-pick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.design-text {
+  display: grid;
+  min-width: 0;
+}
+
+/* Minus, the number and plus. */
+.qty {
+  grid-area: qty;
+  justify-self: end;
+  display: inline-flex;
+  align-items: stretch;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-m);
+  background: #fff;
+  overflow: hidden;
+}
+
+.qty-step {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.qty-step svg {
+  width: 16px;
+  height: 16px;
+  stroke-width: 2.2;
+}
+
+.qty-step:hover:not(:disabled) {
+  background: var(--accent-soft);
+}
+
+.qty-step:disabled {
+  color: #b9beb7;
+  cursor: default;
+}
+
+.qty-input {
+  width: 48px;
+  border: 0;
+  border-inline: 1px solid var(--line);
+  border-radius: 0;
+  padding: 0 2px;
+  text-align: center;
+  font: inherit;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+  -moz-appearance: textfield;
+}
+
+.qty-input::-webkit-inner-spin-button,
+.qty-input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+
+.qty-input:focus-visible,
+.qty-step:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+/* In the design list on a computer the counter is small, so the row stays two lines tall. */
+.qty-compact .qty-step {
+  width: 22px;
+  height: 24px;
+}
+
+.qty-compact .qty-step svg {
+  width: 14px;
+  height: 14px;
+}
+
+.qty-compact .qty-input {
+  width: 40px;
+  font-size: 13px;
+}
+
 .design-item:hover {
   background: var(--chrome);
 }
 
-.design-item[aria-selected='true'] {
+.design-item.selected {
   background: var(--accent-soft);
   border-color: #b5dfee;
+}
+
+/* Some copies of the row chosen (one picked on the sheet). */
+.design-item.partial {
+  border-color: #b5dfee;
+  border-style: dashed;
 }
 
 .thumb {
@@ -569,6 +687,8 @@ input[aria-invalid='true'] {
 }
 
 .design-flags {
+  grid-area: flags;
+  justify-self: end;
   display: flex;
   gap: 4px;
   align-items: center;
@@ -1520,9 +1640,13 @@ progress {
     display: none;
   }
   .design-item {
-    grid-template-columns: auto 40px minmax(0, 1fr) auto;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+      'check pick flags'
+      'check qty qty';
   }
   .design-check-hit {
+    grid-area: check;
     display: grid;
     place-items: center;
     width: 44px;
@@ -1620,6 +1744,16 @@ progress {
   .sheet-tools .swatch {
     width: 44px;
     height: 44px;
+  }
+  /* The quantity counter: finger-sized everywhere a finger is the pointer. */
+  .qty-step,
+  .qty-compact .qty-step {
+    width: 44px;
+    height: 44px;
+  }
+  .qty-input,
+  .qty-compact .qty-input {
+    width: 56px;
   }
   /* 16 px or more, so iPhone Safari does not zoom in when a field gets focus. */
   input,
