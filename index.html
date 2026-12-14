@@ -51,6 +51,14 @@
             </button>
             <button
               class="btn btn-quiet"
+              id="recent-sheets"
+              type="button"
+              title="Reopen a past sheet kept in this browser"
+            >
+              Recent
+            </button>
+            <button
+              class="btn btn-quiet"
               id="save-project"
               type="button"
               title="Save the sheet and its images as one .printsheet file (Ctrl+S)"
@@ -355,6 +363,7 @@
           <button class="btn btn-primary" id="empty-add" type="button" data-icon="add">
             Add images
           </button>
+          <div class="recent-start" id="recent-start" hidden></div>
         </div>
         <div class="drop-overlay" id="drop-overlay" hidden><p>Drop to add to the sheet</p></div>
       </main>
@@ -377,6 +386,8 @@
     <div class="toasts" id="toasts" aria-live="assertive"></div>
     <dialog class="dialog" id="export-dialog" aria-labelledby="export-title"></dialog>
     <dialog class="dialog" id="preset-dialog" aria-labelledby="preset-title"></dialog>
+    <dialog class="dialog" id="print-sizes-dialog" aria-labelledby="print-sizes-title"></dialog>
+    <dialog class="dialog" id="recent-dialog" aria-labelledby="recent-title"></dialog>
     <dialog class="dialog" id="confirm-dialog"></dialog>
     <dialog class="dialog" id="arrange-dialog" aria-labelledby="arrange-title"></dialog>
     <dialog class="dialog" id="about-dialog" aria-labelledby="about-title"></dialog>

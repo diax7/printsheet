@@ -76,7 +76,6 @@ test('saves a project file and opens it again exactly', async ({ page }, info) =
   await download.saveAs(file);
 
   await page.click('#new-sheet');
-  await page.getByRole('button', { name: 'Start new sheet' }).click();
   await expect.poll(async () => (await designs(page)).length).toBe(0);
 
   await page.setInputFiles('#project-input', file);
@@ -106,7 +105,6 @@ test('a 1 px image and a hairline survive a reload and a project round trip', as
   const file = path.join(info.outputDir, download.suggestedFilename());
   await download.saveAs(file);
   await page.click('#new-sheet');
-  await page.getByRole('button', { name: 'Start new sheet' }).click();
   await expect.poll(async () => (await designs(page)).length).toBe(0);
   await page.setInputFiles('#project-input', file);
   await expect(page.locator('.design-item')).toHaveCount(3);
@@ -145,12 +143,19 @@ test('says so clearly when the browser has no room to save', async ({ page }) =>
   await expect(page.locator('.toast.error')).toContainText('out of storage space');
 });
 
-test('asks before replacing the sheet, and keeps it on cancel', async ({ page }) => {
+test('asks before a project replaces the sheet, and keeps it on cancel', async ({ page }, info) => {
   await addImages(page, ['f-shape.png']);
-  await page.click('#new-sheet');
-  await expect(page.locator('#confirm-dialog')).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.click('#save-project'),
+  ]);
+  const file = path.join(info.outputDir, download.suggestedFilename());
+  await download.saveAs(file);
+  await addImages(page, ['bordered.png']);
+  await page.setInputFiles('#project-input', file);
+  await expect(page.locator('#confirm-dialog')).toContainText('moves to Recent sheets');
   await page.getByRole('button', { name: 'Cancel' }).click();
-  expect(await designs(page)).toHaveLength(1);
+  expect(await designs(page)).toHaveLength(2);
 });
 
 test('refuses a file that is not a project, and keeps the current sheet', async ({ page }) => {
@@ -187,7 +192,6 @@ test('a new sheet in one tab does not destroy the sheet another tab is saving', 
   await openApp(other);
   await expect(other.locator('.design-item')).toHaveCount(2);
   await other.click('#new-sheet');
-  await other.getByRole('button', { name: 'Start new sheet' }).click();
   await expect(other.locator('.design-item')).toHaveCount(0);
   await other.waitForTimeout(900);
   await other.close();

@@ -1,7 +1,7 @@
 /**
- * Right panel: everything about the selection. One design: name, exact size in cm (typed),
- * angle, flips, lock, quantity, layer order, alignment to the sheet. Several: align, distribute,
- * duplicate, arrange, delete; when they are every copy of one row (its row tapped in the list),
+ * Right panel: everything about the selection. One design: name, exact size in cm (typed or a
+ * one-tap print size), angle, flips, lock, quantity, layer order, alignment to the sheet.
+ * Several: print size, align, distribute, duplicate, arrange, delete; when they are every copy of one row (its row tapped in the list),
  * also the print's name, size, flips and quantity for all of them. Nothing selected: what to do
  * next, and a way to the shortcuts.
  *
@@ -27,7 +27,9 @@ import { readyPreview } from '@/image/previews';
 import { deleteUnlocked, duplicateSelected, sheetFix, toggleLock } from '@/editor/actions';
 import { byId, el, icon, readNumber, setInputValue, toast } from '@/editor/dom';
 import { fileBadge, ISSUE_TEXT, isSerious, VECTOR_TEXT } from '@/editor/panel';
+import { printSizeChips, type PrefsAccess } from '@/editor/print-size-chips';
 import { PART, quantityControl } from '@/editor/quantity';
+import { shownPrintSizes } from '@/prefs';
 import { openShortcuts } from '@/editor/shortcuts';
 import type { Store } from '@/store/store';
 
@@ -38,6 +40,7 @@ interface Ctx {
   setAllowRotate(v: boolean): void;
   /** Starts Arrange for these designs (it runs in the background and commits when done). */
   arrange(ids: readonly string[]): void;
+  prefs: PrefsAccess;
 }
 
 function iconButton(
@@ -175,6 +178,7 @@ function sizeFields(ctx: Ctx, d: Design, ids: readonly string[], locked: boolean
           a,
         )
       : null,
+    printSizeChips(ctx.store, ctx.prefs, ids, { disabled: locked, saveFrom: d }),
   );
 }
 
@@ -391,6 +395,12 @@ function renderMany(ctx: Ctx, ids: string[], group: DesignGroup | null): HTMLEle
                 })
               : null,
           ),
+          section(
+            printSizeChips(ctx.store, ctx.prefs, ids, {
+              disabled: chosen.every((d) => d.locked),
+              saveFrom: null,
+            }),
+          ),
         ]),
     section(
       el('h2', { text: 'Align' }),
@@ -467,6 +477,7 @@ export function mountInspector(
   getAllowRotate: () => boolean,
   setAllowRotate: (v: boolean) => void,
   arrange: (ids: readonly string[]) => void,
+  prefs: PrefsAccess,
 ): { render(): void } {
   const host = byId('inspector');
   const ctx: Ctx = {
@@ -475,6 +486,7 @@ export function mountInspector(
     getAllowRotate,
     setAllowRotate,
     arrange,
+    prefs,
   };
   let lastKey = '';
 
@@ -493,6 +505,7 @@ export function mountInspector(
       sheet.settings,
       counts.map((g) => g.ids.length),
       roomForDesigns(sheet) === 0,
+      shownPrintSizes(prefs.get()),
     ]);
     if (key === lastKey) return;
     lastKey = key;

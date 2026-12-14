@@ -1,8 +1,8 @@
 /**
  * The top bar's own behaviour: the film length readout (always in sight, as it is what the film
- * costs) and, below 1100 px wide, the File button that shows New, Open and Save in a drop-down.
- * The drop-down holds the very same buttons, so their ids and handlers do not change; CSS
- * decides whether they sit in the bar or in the drop-down.
+ * costs) and, below 1340 px wide, the File button that shows New, Open, Recent and Save in a
+ * drop-down. The drop-down holds the very same buttons, so their ids and handlers do not change;
+ * CSS decides whether they sit in the bar or in the drop-down.
  */
 import { filmLengthMm } from '@/model/pages';
 import { byId } from '@/editor/dom';

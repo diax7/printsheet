@@ -29,7 +29,15 @@ import { mountArrange } from '@/editor/arrange-run';
 import { evictPreviews, loadPreview } from '@/image/previews';
 import { allPresets, loadPrefs, savePrefs, type Background, type Prefs } from '@/prefs';
 import { createStore } from '@/store/store';
-import { createAutosave, requestPersistence, watchOtherTabs } from '@/store/persist';
+import {
+  createAutosave,
+  requestPersistence,
+  watchOtherTabs,
+  type RecentLink,
+} from '@/store/persist';
+import { browserRecent, newSheetId, RECENT_LIMIT } from '@/store/recent';
+import { openRecentDialog, renderRecentStart, type RecentDeps } from '@/editor/recent-dialog';
+import { sheetThumb } from '@/image/sheet-thumb';
 import { parseProject, serializeProject, PROJECT_EXTENSION } from '@/store/project-file';
 import { download } from '@/export/client';
 import { safeFileName } from '@/editor/export-dialog';
@@ -105,6 +113,7 @@ const inspector = mountInspector(
   () => prefs.allowRotate,
   (v) => setPrefs({ ...prefs, allowRotate: v }),
   (ids) => void arrange.run(ids),
+  { get: getPrefs, set: setPrefs },
 );
 const selectionDeps = {
   store,
@@ -403,14 +412,21 @@ async function openProject(file: Blob): Promise<void> {
       store.get().sheet.designs.length &&
       !(await confirmDialog(
         'Open this project?',
-        'The current sheet will be replaced. Save it first if you want to keep it.',
+        'The current sheet moves to Recent sheets.',
         'Open project',
       ))
     )
       return;
     await Promise.all([...assets.values()].map((a) => loadPreview(a)));
+    // Keep the open sheet last, right before the swap, so no edit falls between the two.
+    const failed = await fileCurrent();
+    if (failed) {
+      toast(failed, 'error');
+      return;
+    }
     autosave.pause(false);
     evictPreviews(new Set(assets.keys()));
+    setLink({ id: newSheetId() });
     store.load(sheet, assets);
     toast('Project opened.');
     if (dropped) toast(droppedMessage(dropped, 'opened'), 'error');
@@ -446,23 +462,138 @@ async function saveProject(): Promise<void> {
 }
 byId('save-project').addEventListener('click', () => void saveProject());
 
-byId('new-sheet').addEventListener('click', async () => {
-  if (
-    store.get().sheet.designs.length &&
-    !(await confirmDialog(
-      'Start a new sheet?',
-      'Everything on the current sheet will be removed. Save it first if you want to keep it.',
-      'Start new sheet',
-      true,
-    ))
-  )
+/* ---------- Recent sheets ---------- */
+
+const recent = browserRecent();
+/** Which recent sheet the open sheet is; written into the autosave with each save. */
+let openLink: RecentLink = { id: newSheetId() };
+function setLink(next: RecentLink): void {
+  openLink = next;
+  autosave.setRecent(next);
+}
+
+const recentDeps: RecentDeps = {
+  recent,
+  currentId: () => openLink.id,
+  open: (id, copy) => openRecentSheet(id, copy),
+  changed: () => void refreshRecentStart(),
+};
+function refreshRecentStart(): Promise<void> {
+  return renderRecentStart(recentDeps);
+}
+
+function fileError(error: unknown): string {
+  const quota = error instanceof DOMException && error.name === 'QuotaExceededError';
+  return quota
+    ? 'Could not keep this sheet: the browser is out of space. Delete old recent sheets or use Save.'
+    : `Could not keep this sheet: ${error instanceof Error ? error.message : String(error)}. Use Save to keep a project file.`;
+}
+
+/**
+ * File the open sheet under Recent sheets before it is replaced. An edit made while it is being
+ * kept files it again, so nothing typed during the wait is lost. Returns an error message, or
+ * null when it is kept (or empty, so there was nothing to keep).
+ */
+async function fileCurrent(): Promise<string | null> {
+  let snapshot = store.get();
+  if (!snapshot.sheet.designs.length) return null;
+  busy.hidden = false;
+  busy.textContent = 'Keeping this sheet…';
+  try {
+    for (let round = 0; round < 3; round++) {
+      const thumb = await sheetThumb(snapshot.sheet);
+      const result = await recent.file({
+        id: openLink.id,
+        ...(openLink.savedAt === undefined ? {} : { expectSavedAt: openLink.savedAt }),
+        sheet: snapshot.sheet,
+        assets: snapshot.assets,
+        thumb,
+      });
+      setLink({ id: result.id, savedAt: result.savedAt });
+      if (result.dropped) {
+        toast(`Recent sheets keeps the latest ${RECENT_LIMIT}; the oldest was removed.`);
+      }
+      if (store.get().sheet === snapshot.sheet) break;
+      snapshot = store.get();
+    }
+    return null;
+  } catch (error) {
+    return fileError(error);
+  } finally {
+    busy.hidden = true;
+  }
+}
+
+/** Open a recent sheet (the open one is kept first); a copy gets a fresh id. */
+async function openRecentSheet(id: string, copy: boolean): Promise<void> {
+  await started;
+  if (!copy && id === openLink.id) return;
+  let target: Awaited<ReturnType<typeof recent.open>>;
+  try {
+    // Read the sheet and draw its previews first; keeping the open sheet comes last, right
+    // before the swap, so no edit falls between the two.
+    target = await recent.open(id);
+    await Promise.all(
+      [...target.assets.values()].map((a) => loadPreview(a).catch(() => undefined)),
+    );
+  } catch (error) {
+    toast(
+      `This recent sheet could not be opened: ${error instanceof Error ? error.message : String(error)}`,
+      'error',
+    );
+    void refreshRecentStart();
     return;
+  }
+  const failed = await fileCurrent();
+  if (failed) {
+    toast(failed, 'error');
+    return;
+  }
+  const { header, sheet, assets, dropped } = target;
+  autosave.pause(false);
+  evictPreviews(new Set(assets.keys()));
+  setLink(copy ? { id: newSheetId() } : { id: header.id, savedAt: header.savedAt });
+  store.load(sheet, assets);
+  canvasView.fitWidth();
+  if (dropped) toast(droppedMessage(dropped, 'opened'), 'error');
+  void refreshRecentStart();
+}
+
+/**
+ * Start an empty sheet. The open one moves to Recent sheets first (no confirm: Open it again
+ * brings it back); when that fails, nothing changes unless the user chooses Start new anyway.
+ */
+async function startNewSheet(keep: boolean): Promise<void> {
+  await started;
+  const had = store.get().sheet.designs.length > 0;
+  if (keep && had) {
+    const failed = await fileCurrent();
+    if (failed) {
+      toast(failed, 'error', 15000, {
+        label: 'Start new anyway',
+        run: () => void startNewSheet(false),
+      });
+      return;
+    }
+  }
+  const filedId = openLink.id;
   autosave.pause(false);
   evictPreviews(new Set());
+  setLink({ id: newSheetId() });
   // A new sheet keeps the width, length mode and cutting gap you were using, and measures the
   // gap the way you last chose.
   store.load(emptySheet({ ...store.get().sheet.settings, spacing: newSheetSpacing() }), new Map());
-});
+  if (keep && had) {
+    toast('Moved to Recent sheets.', 'info', 8000, {
+      label: 'Open it again',
+      run: () => void openRecentSheet(filedId, false),
+    });
+  }
+  void refreshRecentStart();
+}
+
+byId('new-sheet').addEventListener('click', () => void startNewSheet(true));
+byId('recent-sheets').addEventListener('click', () => void openRecentDialog(recentDeps));
 
 /* ---------- Presets ---------- */
 
@@ -695,6 +826,8 @@ window.addEventListener('beforeunload', (event) => {
 async function start(): Promise<void> {
   try {
     const saved = await autosave.load();
+    // A sheet saved before recent sheets existed has no id yet: it gets one now.
+    setLink(saved?.recent ?? { id: newSheetId() });
     if (saved && saved.sheet.designs.length) {
       await Promise.all(
         [...saved.assets.values()].map((a) => loadPreview(a).catch(() => undefined)),
@@ -720,6 +853,7 @@ async function start(): Promise<void> {
     );
   }
   void requestPersistence();
+  void refreshRecentStart();
   renderAll();
   canvasView.fitWidth();
   document.body.dataset['ready'] = 'true';

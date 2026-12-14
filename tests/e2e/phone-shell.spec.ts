@@ -417,6 +417,7 @@ test('every PC control has a path on the phone (the action inventory)', async ({
   for (const selector of [
     '#new-sheet',
     '#open-project',
+    '#recent-sheets',
     '#save-project',
     '#zoom-in',
     '#zoom-out',
