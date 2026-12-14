@@ -119,6 +119,12 @@ export const LOOKS: Record<HalftoneLook, Omit<HalftoneSettings, 'shirt' | 'minDo
 
 export const DEFAULT_MIN_DOT_MM = 0.45;
 
+/**
+ * From this share of the ink in wide soft areas (`SoftCount.wide`), the design has a glow or a
+ * shadow that halftone prints better. Edge rings do not count, so a crisp logo stays below it.
+ */
+export const HALFTONE_WIDE_SHARE = 0.1;
+
 /** A look's full settings for a shirt colour and a smallest dot. */
 export function lookSettings(
   look: HalftoneLook,
@@ -170,7 +176,8 @@ function filterLine(
   }
 }
 
-function erode(mask: Uint8Array, w: number, h: number, r: number): Uint8Array {
+/** The mask with `r` pixels taken off every part (a square, Chebyshev, erosion). */
+export function erode(mask: Uint8Array, w: number, h: number, r: number): Uint8Array {
   return pass(pass(mask, w, h, r, true, false), w, h, r, false, false);
 }
 

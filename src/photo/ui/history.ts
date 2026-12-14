@@ -26,19 +26,26 @@ const NAMES: Partial<Record<EditStep['tool'], string>> = {
   edges: 'Edges',
   knockout: 'Knockout',
   transparency: 'Fix transparency',
+  area: 'Erase area',
+  specks: 'Remove faint specks',
 };
 
 export function stepLabel(step: EditStep): string {
   const name = NAMES[step.tool];
   if (name) return name;
+  if (step.tool === 'brush') return step.mode === 'erase' ? 'Erase' : 'Restore';
   if (step.tool !== 'turn') return step.tool;
   const flipped = step.flipX || step.flipY;
   if (step.quarter === 0) return 'Flip';
   return flipped ? 'Rotate and flip' : 'Rotate';
 }
 
-/** Whether a step's tool can reopen with its settings. Turns have no settings to change. */
-const editable = (step: EditStep): boolean => step.tool !== 'turn';
+/**
+ * Whether a step's tool can reopen with its settings. Turns have no settings to change, a
+ * stroke or a tap is redrawn, not edited, and specks come only from Fix for print.
+ */
+const NOT_EDITABLE: ReadonlySet<EditStep['tool']> = new Set(['turn', 'brush', 'area', 'specks']);
+const editable = (step: EditStep): boolean => !NOT_EDITABLE.has(step.tool);
 
 function row(
   label: string,

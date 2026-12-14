@@ -3,6 +3,7 @@
  * removes them. A large soft area is better printed as dots, so the tool offers Halftone then.
  */
 import { checkRadio, el, radioGroup, toast } from '@/editor/dom';
+import { HALFTONE_WIDE_SHARE } from '@/photo/halftone';
 import { DEFAULT_THRESHOLD, type TransparencySettings } from '@/photo/ops/transparency';
 import type { EditStep } from '@/photo/types';
 import { slider } from '@/photo/ui/controls';
@@ -10,9 +11,6 @@ import type { Tool, ToolContext, ToolPanel } from '@/photo/ui/tool';
 
 type TransparencyStep = Extract<EditStep, { tool: 'transparency' }>;
 type Fix = Exclude<TransparencySettings['mode'], 'show'>;
-
-/** From this share of the ink, the soft area is a glow or a shadow: halftone prints it better. */
-export const HALFTONE_SHARE = 0.1;
 
 const percent = (share: number): string =>
   share > 0 && share < 0.01 ? 'under 1%' : `${Math.round(share * 100)}%`;
@@ -61,7 +59,8 @@ function openTransparency(ctx: ToolContext): ToolPanel {
       readout.textContent = soft
         ? `Soft pixels: ${percent(share)} of the design`
         : 'No soft pixels.';
-      halftone.hidden = share < HALFTONE_SHARE;
+      // Offered for a glow or a shadow, not for the soft edge every removed background leaves.
+      halftone.hidden = !counted.inked || counted.wide / counted.inked < HALFTONE_WIDE_SHARE;
       // Nothing soft at full size: the small copy's shrunk edges are not worth showing.
       if (!soft && highlight.checked) {
         highlight.checked = false;

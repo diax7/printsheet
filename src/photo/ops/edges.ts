@@ -56,21 +56,41 @@ function solidAround(img: Rgba, k: number): [number, number, number] | null {
  * rings go, and the last one fades by its fraction, so 1 px and 2 px look different there too.
  * At full size it is exact.
  */
-function shrinkBy(img: Rgba, rings: number): void {
+function shrinkBy(img: Rgba, rings: number): number {
   const { data } = img;
+  let changed = 0;
   for (let r = 0; r < Math.floor(rings); r++) {
-    for (const k of outline(img)) data.fill(0, k * 4, k * 4 + 4);
+    const ring = outline(img);
+    for (const k of ring) data.fill(0, k * 4, k * 4 + 4);
+    changed += ring.length;
   }
   const part = rings - Math.floor(rings);
-  if (part <= 0) return;
-  for (const k of outline(img)) data[k * 4 + 3] = (data[k * 4 + 3] as number) * (1 - part);
+  if (part <= 0) return changed;
+  const ring = outline(img);
+  for (const k of ring) data[k * 4 + 3] = (data[k * 4 + 3] as number) * (1 - part);
+  return changed + ring.length;
 }
 
-/** Shrinks and cleans the edges in place; `scale` is pixels per full-size pixel. */
-export function applyEdges(img: Rgba, s: EdgeSettings, scale = 1): void {
+/** Whether pixel k already has this colour, as the byte array would store it. */
+const sameColour = (data: Uint8ClampedArray, k: number, colour: readonly number[]): boolean => {
+  // The byte array rounds halves to even, unlike Math.round.
+  const stored = Uint8ClampedArray.from(colour);
+  return stored.every((v, c) => v === data[k * 4 + c]);
+};
+
+/**
+ * Shrinks and cleans the edges in place; `scale` is pixels per full-size pixel. Returns how
+ * many pixels it changed, so Fix for print can tell whether the fringe fix does anything.
+ */
+export function applyEdges(img: Rgba, s: EdgeSettings, scale = 1): number {
   const { data } = img;
-  shrinkBy(img, s.shrink * scale);
-  if (!s.fringe) return;
+  let changed = shrinkBy(img, s.shrink * scale);
+  if (!s.fringe) return changed;
   const colours = outline(img).map((k) => [k, solidAround(img, k)] as const);
-  for (const [k, colour] of colours) if (colour) data.set(colour, k * 4);
+  for (const [k, colour] of colours) {
+    if (!colour || sameColour(data, k, colour)) continue;
+    data.set(colour, k * 4);
+    changed++;
+  }
+  return changed;
 }

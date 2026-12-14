@@ -46,6 +46,58 @@ describe('the photo edit recipe', () => {
     expect(() => parse({ originalId: 'root', steps: twice, trim })).toThrow(/step 2 .*id/);
   });
 
+  it('brush and area steps keep their values and refuse broken ones', () => {
+    const strokes: EditStep[] = [
+      { id: 'b1', tool: 'brush', mode: 'erase', radius: 12, points: [-5, 0, 400, 300, 405, 310] },
+      { id: 'b2', tool: 'brush', mode: 'restore', radius: 0.7, points: [10, 10] },
+      { id: 'b3', tool: 'area', x: 20.5, y: 3, colour: '#fafafa', tolerance: 10, reach: 4 },
+    ];
+    const kept = { originalId: 'root', steps: strokes, trim: { x: 0, y: 0, w: 400, h: 300 } };
+    expect(parse(kept)).toEqual(kept);
+    const brush = strokes[0] as Extract<EditStep, { tool: 'brush' }>;
+    const area = strokes[2] as Extract<EditStep, { tool: 'area' }>;
+    const broken: unknown[] = [
+      { ...brush, mode: 'paint' },
+      { ...brush, radius: 0.5 },
+      { ...brush, radius: 2001 },
+      { ...brush, points: [] },
+      { ...brush, points: [1, 2, 3] },
+      { ...brush, points: [1.5, 2] },
+      { ...brush, points: [-13, 0] },
+      { ...brush, points: [0, 313] },
+      { ...brush, points: Array.from({ length: 8002 }, () => 1) },
+      { ...area, colour: 'white' },
+      { ...area, x: 401 },
+      { ...area, tolerance: 101 },
+      { ...area, reach: 0 },
+      { ...area, reach: 65 },
+    ];
+    for (const step of broken) {
+      expect(() =>
+        parse({ originalId: 'root', steps: [step], trim: { x: 0, y: 0, w: 400, h: 300 } }),
+      ).toThrow(/step 1/);
+    }
+  });
+
+  it('specks steps keep their values and refuse broken ones', () => {
+    const specks: EditStep = { id: 'k1', tool: 'specks', maxAlpha: 40, maxArea: 278 };
+    const kept = { originalId: 'root', steps: [specks], trim: { x: 0, y: 0, w: 400, h: 300 } };
+    expect(parse(kept)).toEqual(kept);
+    const broken: unknown[] = [
+      { ...specks, maxAlpha: 0 },
+      { ...specks, maxAlpha: 255 },
+      { ...specks, maxAlpha: 40.5 },
+      { ...specks, maxArea: 0 },
+      { ...specks, maxArea: 100_001 },
+      { ...specks, maxArea: undefined },
+    ];
+    for (const step of broken) {
+      expect(() =>
+        parse({ originalId: 'root', steps: [step], trim: { x: 0, y: 0, w: 400, h: 300 } }),
+      ).toThrow(/step 1/);
+    }
+  });
+
   it('the trim box must lie inside the result of the steps', () => {
     const at = (box: unknown): unknown => parse({ originalId: 'root', steps, trim: box });
     expect(at({ x: 299, y: 199, w: 1, h: 1 })).toMatchObject({ trim: { x: 299, y: 199 } });
@@ -95,5 +147,24 @@ describe('the photo edit recipe', () => {
     expect(readImageEdit({ originalId: 'root', steps: 'x', trim }, 'self', roots)).toEqual({
       dropped: true,
     });
+  });
+});
+
+describe('brush stroke budget', () => {
+  it('refuses an edit whose strokes would take too long to replay', () => {
+    const huge = [0, 1, 2].map((i) => ({
+      id: `h${i}`,
+      tool: 'brush',
+      mode: 'erase',
+      radius: 2000,
+      points: Array.from({ length: 4000 }, (_, k) => (k % 2 ? 0 : k % 4 ? 0 : 400)),
+    }));
+    expect(() =>
+      parse({ originalId: 'root', steps: huge, trim: { x: 0, y: 0, w: 400, h: 300 } }),
+    ).toThrow(/more brush strokes than can be replayed/);
+    const fine = [{ id: 'f', tool: 'brush', mode: 'erase', radius: 20, points: [0, 0, 400, 300] }];
+    expect(
+      parse({ originalId: 'root', steps: fine, trim: { x: 0, y: 0, w: 400, h: 300 } }),
+    ).toBeTruthy();
   });
 });

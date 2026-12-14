@@ -31,13 +31,29 @@ function stripes(width: number, height: number): Rgba {
 }
 
 describe('the editor engine client', () => {
+  it('answers Fix for print on the main thread, fresh when the facts change', async () => {
+    const img: Rgba = { width: 60, height: 60, data: new Uint8ClampedArray(60 * 60 * 4) };
+    for (let y = 20; y < 40; y++)
+      for (let x = 20; x < 40; x++) img.data.set([0, 0, 0, 255], (y * 60 + x) * 4);
+    for (let d = 0; d < 9; d++)
+      img.data.set([0, 0, 0, 30], ((2 + Math.floor(d / 3)) * 60 + 2 + (d % 3)) * 4);
+    const session = await openSession(img);
+    expect(session.onMainThread).toBe(true);
+    // A 3 × 3 speck is 9 pixels: within 2 mm² at 3 px per mm (18 px), past it at 2 (8 px).
+    const big = await session.fixes([], { pxPerMm: 3, halftone: false });
+    expect(big.map((f) => f.id)).toEqual(['specks']);
+    expect(big[0]?.steps[0]).toMatchObject({ maxArea: 18 });
+    expect(await session.fixes([], { pxPerMm: 2, halftone: false })).toEqual([]);
+    session.close();
+  });
+
   it('counts soft pixels at full size, where a hard edge has none', async () => {
     const session = await openSession(stripes(4000, 40));
     const preview = await session.still([]);
     expect(preview.scale).toBeLessThan(1);
     expect(softCount(preview.image).soft).toBeGreaterThan(0);
     const inked = softCount(stripes(4000, 40)).inked;
-    expect(await session.softCount([])).toEqual({ soft: 0, inked });
+    expect(await session.softCount([])).toEqual({ soft: 0, wide: 0, inked });
     session.close();
   });
 

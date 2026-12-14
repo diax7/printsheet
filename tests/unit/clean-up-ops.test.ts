@@ -128,7 +128,25 @@ describe('edges', () => {
 
 describe('transparency fixer', () => {
   it('counts the soft pixels and the inked ones', () => {
-    expect(softCount(soft())).toEqual({ soft: 2, inked: 3 });
+    expect(softCount(soft())).toEqual({ soft: 2, wide: 0, inked: 3 });
+  });
+
+  it('counts a wide soft area as wide and an edge ring as not', () => {
+    const glow = {
+      width: 20,
+      height: 20,
+      data: new Uint8ClampedArray(20 * 20 * 4).fill(120),
+    };
+    expect(softCount(glow)).toEqual({ soft: 400, wide: 400, inked: 400 });
+    const ring = { width: 20, height: 20, data: new Uint8ClampedArray(20 * 20 * 4) };
+    for (let y = 0; y < 20; y++) {
+      for (let x = 0; x < 20; x++) {
+        if (x < 5 || x > 14 || y < 5 || y > 14) continue;
+        const edge = x === 5 || x === 14 || y === 5 || y === 14;
+        ring.data[(y * 20 + x) * 4 + 3] = edge ? 128 : 255;
+      }
+    }
+    expect(softCount(ring)).toEqual({ soft: 36, wide: 0, inked: 100 });
   });
 
   it('after Make solid no pixel is soft: at or above the threshold solid, below clear', () => {

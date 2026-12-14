@@ -4,6 +4,7 @@
  * ("from edges", so a white eye inside a logo stays) or everywhere. A soft edge then takes the
  * background colour out of the rim pixels, so no light or dark fringe is left around the art.
  */
+import { scanFill } from '@/photo/ops/fill';
 import { distanceFrom, parseHex, toHex } from '@/photo/colour';
 import type { Rgba } from '@/photo/types';
 
@@ -83,55 +84,9 @@ function nearMask(img: Rgba, s: BackgroundSettings): Uint8Array {
   return near;
 }
 
-/** Pushes one seed for each run of fillable pixels in row `y` between `l` and `r`. */
-function seedRow(
-  stack: number[],
-  near: Uint8Array,
-  out: Uint8Array,
-  row: number,
-  l: number,
-  r: number,
-) {
-  let inRun = false;
-  for (let x = l; x <= r; x++) {
-    const k = row + x;
-    const open = near[k] === 1 && out[k] === 0;
-    if (open && !inRun) stack.push(k);
-    inRun = open;
-  }
-}
-
-/** The run of fillable pixels in a row around column `x`, as its first and last column. */
-function runAround(
-  near: Uint8Array,
-  out: Uint8Array,
-  row: number,
-  x: number,
-  w: number,
-): [number, number] {
-  const fillable = (c: number): boolean => near[row + c] === 1 && out[row + c] === 0;
-  let l = x;
-  let r = x;
-  while (l > 0 && fillable(l - 1)) l--;
-  while (r < w - 1 && fillable(r + 1)) r++;
-  return [l, r];
-}
-
-/** The near pixels connected to the border (4-connected), by scanline fill. */
+/** The near pixels connected to the border (4-connected). */
 export function fillFromBorder(near: Uint8Array, w: number, h: number): Uint8Array {
-  const out = new Uint8Array(w * h);
-  const stack = borderIndices(w, h).filter((k) => near[k] === 1);
-  while (stack.length) {
-    const k = stack.pop() as number;
-    if (out[k]) continue;
-    const y = Math.floor(k / w);
-    const row = y * w;
-    const [l, r] = runAround(near, out, row, k - row, w);
-    out.fill(1, row + l, row + r + 1);
-    if (y > 0) seedRow(stack, near, out, row - w, l, r);
-    if (y < h - 1) seedRow(stack, near, out, row + w, l, r);
-  }
-  return out;
+  return scanFill(borderIndices(w, h), (k) => near[k] === 1, w, h);
 }
 
 /** Whether removed pixel (x, y) has a kept pixel beside it. */

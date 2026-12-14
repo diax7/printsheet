@@ -395,6 +395,31 @@ describe('project file with photo edits', () => {
     }
   });
 
+  it('a brush stroke or a tapped area writes version 7; clean-up alone still writes 6', async () => {
+    const brushed = new Map(withEdit);
+    const stroke: EditStep = { id: 'b1', tool: 'brush', mode: 'erase', radius: 3, points: [2, 2] };
+    brushed.set('a1', { ...edited, edit: { ...edited.edit!, steps: [stroke] } });
+    const file = await serializeProject(sheet, brushed);
+    expect(await versionOf(file)).toBe(7);
+    expect((await parseProject(file)).assets.get('a1')?.edit?.steps).toEqual([stroke]);
+    const tapped = new Map(withEdit);
+    const tap: EditStep = {
+      id: 't1',
+      tool: 'area',
+      x: 1,
+      y: 1,
+      colour: '#ffffff',
+      tolerance: 10,
+      reach: 2,
+    };
+    tapped.set('a1', { ...edited, edit: { ...edited.edit!, steps: [tap] } });
+    expect(await versionOf(await serializeProject(sheet, tapped))).toBe(7);
+    const specked = new Map(withEdit);
+    const specks: EditStep = { id: 'k1', tool: 'specks', maxAlpha: 40, maxArea: 200 };
+    specked.set('a1', { ...edited, edit: { ...edited.edit!, steps: [specks] } });
+    expect(await versionOf(await serializeProject(sheet, specked))).toBe(7);
+  });
+
   it('a sheet without edits still writes version 1, 2 or 3 as before', async () => {
     expect(await versionOf(await serializeProject(sheet, assets))).toBe(1);
     const split = { ...sheet, settings: { ...sheet.settings, layout: 'split' as const } };

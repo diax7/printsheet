@@ -5,6 +5,7 @@
  * to start) the same engine runs on the main thread behind the same calls.
  */
 import { PhotoEngine, type Finished, type PreviewDots, type PreviewQuality } from '@/photo/engine';
+import type { Fix, FixFacts } from '@/photo/fix-for-print';
 import type { SoftCount } from '@/photo/ops/transparency';
 import type { EditStep, Rgba, StepResult } from '@/photo/types';
 
@@ -12,7 +13,8 @@ export type EngineRequest =
   | { type: 'load'; root: Rgba }
   | { type: 'preview'; steps: EditStep[]; quality: PreviewQuality; dots?: PreviewDots }
   | { type: 'finish'; steps: EditStep[] }
-  | { type: 'count'; steps: EditStep[] };
+  | { type: 'count'; steps: EditStep[] }
+  | { type: 'fixes'; steps: EditStep[]; facts: FixFacts };
 
 export type EngineReply =
   | { id: number; ok: true; result: unknown }
@@ -29,6 +31,8 @@ export interface EditorWorker {
   still(steps: readonly EditStep[]): Promise<StepResult>;
   /** Soft and inked pixels of the recipe at full size. */
   softCount(steps: readonly EditStep[]): Promise<SoftCount>;
+  /** What Fix for print proposes for the recipe, read at full size. */
+  fixes(steps: readonly EditStep[], facts: FixFacts): Promise<Fix[]>;
   /** The recipe at full size, trimmed, masked and encoded as PNG, ready for the sheet. */
   finish(steps: readonly EditStep[]): Promise<Finished>;
   close(): void;
@@ -73,6 +77,7 @@ function mainThreadSend(): Send {
     }
     if (!engine) throw new Error('The editor lost its image. Close the editor and open it again.');
     if (request.type === 'count') return engine.softCount(request.steps);
+    if (request.type === 'fixes') return engine.fixes(request.steps, request.facts);
     return request.type === 'preview'
       ? engine.preview(request.steps, request.quality, request.dots)
       : engine.finish(request.steps);
@@ -158,6 +163,8 @@ export async function openSession(root: Rgba): Promise<EditorWorker> {
     still: (steps) =>
       send({ type: 'preview', steps: [...steps], quality: 'rest' }, []) as Promise<StepResult>,
     softCount: (steps) => send({ type: 'count', steps: [...steps] }, []) as Promise<SoftCount>,
+    fixes: (steps, facts) =>
+      send({ type: 'fixes', steps: [...steps], facts }, []) as Promise<Fix[]>,
     finish: (steps) =>
       send({ type: 'finish', steps: [...steps] }, []) as ReturnType<EditorWorker['finish']>,
     close: () => running?.terminate(),

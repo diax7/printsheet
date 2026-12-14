@@ -49,6 +49,8 @@ const PATHS: Record<string, string> = {
   knockout: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
   transparency: 'M4 4h16v16H4zM4 12h8v8M12 4v8h8',
   eyedropper: 'M15 4l5 5-2 2-5-5zM14 7l-9 9v4h4l9-9',
+  erase: 'M16 3l5 5-11 11H5l-2-2 11-11zM9 19h12M10 9l5 5',
+  fix: 'M4 20 15 9M15 3v3M15 12v3M9 6h3M18 6h3M17 4l1.5-1.5M12.5 8.5 11 10',
 };
 
 /** An inline SVG icon (stroke style). Unknown names render nothing. */
@@ -126,7 +128,10 @@ export function toast(
     : null;
   const item = el(
     'div',
-    { class: `toast ${kind}`, role: kind === 'error' ? 'alert' : 'status' },
+    {
+      class: `toast ${kind}${action ? ' has-action' : ''}`,
+      role: kind === 'error' ? 'alert' : 'status',
+    },
     el('span', { text: message }),
     ...(actionButton ? [actionButton] : []),
     close,
@@ -139,6 +144,14 @@ export function toast(
   });
   host.append(item);
   window.setTimeout(remove, timeoutMs);
+}
+
+/**
+ * Removes the toasts that offer an action on the sheet. A full-screen editor opening makes them
+ * stale: they would cover its controls, and their action would change the sheet under it.
+ */
+export function dismissActionToasts(): void {
+  for (const item of byId('toasts').querySelectorAll('.toast.has-action')) item.remove();
 }
 
 /** Commit a typed number when it is in range; mark the field invalid otherwise. */

@@ -20,8 +20,11 @@ export interface StageView {
   setBefore(result: StepResult | null): void;
   holdBefore(on: boolean): void;
   isBeforeShown(): boolean;
-  /** Whether one finger or a plain mouse drag pans, and whether holding still compares. */
-  setGestures(options: { pans: boolean; holdCompares: boolean }): void;
+  /**
+   * Whether one finger or a plain mouse drag pans, whether holding still compares, and whether a
+   * double tap zooms (off where taps are a tool's own, as in Tap area).
+   */
+  setGestures(options: GestureOptions): void;
   fit(): void;
   /** Sets the zoom in percent (100 = one image pixel per screen pixel), around the centre. */
   setZoom(percent: number): void;
@@ -37,6 +40,12 @@ export interface StageView {
   setBackground(background: StageBackground, colour?: string): void;
   setBusy(text: string | null): void;
   destroy(): void;
+}
+
+export interface GestureOptions {
+  pans: boolean;
+  holdCompares: boolean;
+  doubleTap?: boolean;
 }
 
 const PAD = 16;
@@ -289,7 +298,7 @@ class Stage implements StageView {
     return this.showingBefore;
   }
 
-  setGestures(options: { pans: boolean; holdCompares: boolean }): void {
+  setGestures(options: GestureOptions): void {
     this.gestures.set(options);
   }
 
@@ -370,6 +379,7 @@ interface GestureHandlers {
 class Gestures {
   private pans = true;
   private holdCompares = true;
+  private doubleTaps = true;
   private readonly points = new Map<number, Point>();
   private start: { at: Point; time: number; moved: boolean } | null = null;
   private pinch: { distance: number; scale: number; middle: Point } | null = null;
@@ -388,9 +398,10 @@ class Gestures {
     element.addEventListener('wheel', this.wheel, { passive: false });
   }
 
-  set(options: { pans: boolean; holdCompares: boolean }): void {
+  set(options: GestureOptions): void {
     this.pans = options.pans;
     this.holdCompares = options.holdCompares;
+    this.doubleTaps = options.doubleTap ?? true;
     if (!this.holdCompares) this.stopHold();
   }
 
@@ -464,16 +475,20 @@ class Gestures {
     const start = this.start;
     const tap = start && !start.moved && !this.holding && event.timeStamp - start.time < HOLD_MS;
     this.stopHold();
-    if (tap && start) {
-      if (event.timeStamp - this.lastTap < DOUBLE_TAP_MS) {
-        this.h.doubleTap(start.at);
-        this.lastTap = 0;
-      } else {
-        this.lastTap = event.timeStamp;
-      }
-    }
+    if (tap && start) this.tapped(start.at, event.timeStamp);
     this.start = null;
   };
+
+  /** A tap ended at `time`: a second one soon after the first zooms, unless the tool's own. */
+  private tapped(at: Point, time: number): void {
+    if (!this.doubleTaps) return;
+    if (time - this.lastTap < DOUBLE_TAP_MS) {
+      this.h.doubleTap(at);
+      this.lastTap = 0;
+    } else {
+      this.lastTap = time;
+    }
+  }
 
   private readonly wheel = (event: WheelEvent): void => {
     event.preventDefault();

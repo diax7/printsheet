@@ -4,6 +4,7 @@
  * threshold) or clear, or removes every soft pixel. For a large soft area (a glow, a shadow)
  * halftone is the better fix, and the tool offers it.
  */
+import { erode } from '@/photo/halftone';
 import type { Rgba } from '@/photo/types';
 
 export interface TransparencySettings {
@@ -16,22 +17,34 @@ export interface TransparencySettings {
 export const DEFAULT_THRESHOLD = 128;
 const MAGENTA = [255, 0, 255, 255] as const;
 
-/** Soft pixels (0 < alpha < 255) and all inked pixels, counted. */
-/** Pixels neither clear nor solid, and pixels with any ink. */
+/** A soft pixel is part of a wide soft area when no clear or solid pixel is this close. */
+export const WIDE_SOFT_RADIUS = 2;
+
+/** Pixels neither clear nor solid, those of them in wide soft areas, and pixels with any ink. */
 export interface SoftCount {
   soft: number;
+  /** Soft pixels with no clear or solid pixel within `WIDE_SOFT_RADIUS`: a glow, not an edge. */
+  wide: number;
   inked: number;
 }
 
 export function softCount(img: Rgba): SoftCount {
+  const { width: w, height: h, data } = img;
+  const softMask = new Uint8Array(w * h);
   let soft = 0;
   let inked = 0;
-  for (let i = 3; i < img.data.length; i += 4) {
-    const a = img.data[i] as number;
+  for (let k = 0; k < w * h; k++) {
+    const a = data[k * 4 + 3] as number;
     if (a > 0) inked++;
-    if (a > 0 && a < 255) soft++;
+    if (a > 0 && a < 255) {
+      soft++;
+      softMask[k] = 1;
+    }
   }
-  return { soft, inked };
+  if (soft === 0) return { soft, wide: 0, inked };
+  let wide = 0;
+  for (const v of erode(softMask, w, h, WIDE_SOFT_RADIUS)) wide += v;
+  return { soft, wide, inked };
 }
 
 /** Fixes (or, for `show`, marks) the soft pixels in place. */

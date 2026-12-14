@@ -1,4 +1,6 @@
 import type { BackgroundSettings } from '@/photo/ops/background';
+import type { AreaSettings, BrushSettings } from '@/photo/ops/brush';
+import type { SpecksSettings } from '@/photo/ops/specks';
 import type { EdgeSettings } from '@/photo/ops/edges';
 import type { KnockoutSettings } from '@/photo/ops/knockout';
 import type { TransparencySettings } from '@/photo/ops/transparency';
@@ -32,7 +34,10 @@ export type EditStep =
   | ({ id: string; tool: 'background' } & BackgroundSettings)
   | ({ id: string; tool: 'edges' } & EdgeSettings)
   | ({ id: string; tool: 'knockout' } & KnockoutSettings)
-  | ({ id: string; tool: 'transparency' } & TransparencySettings);
+  | ({ id: string; tool: 'transparency' } & TransparencySettings)
+  | ({ id: string; tool: 'brush' } & BrushSettings)
+  | ({ id: string; tool: 'area' } & AreaSettings)
+  | ({ id: string; tool: 'specks' } & SpecksSettings);
 
 export type EditTool = EditStep['tool'];
 
@@ -44,6 +49,9 @@ export const EDIT_TOOLS: readonly EditTool[] = [
   'edges',
   'knockout',
   'transparency',
+  'brush',
+  'area',
+  'specks',
 ];
 
 /** The tools that change pixels in place and keep the image's size and place. */
@@ -52,6 +60,9 @@ export const PIXEL_TOOLS = [
   'edges',
   'knockout',
   'transparency',
+  'brush',
+  'area',
+  'specks',
 ] as const satisfies readonly EditTool[];
 
 export type PixelStep = Extract<EditStep, { tool: (typeof PIXEL_TOOLS)[number] }>;

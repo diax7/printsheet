@@ -883,37 +883,72 @@ JSON: no `mask:` storage prefix, no sweep, no project-file entries and no `check
 and it replays at any preview scale. A stroke stays in place when an earlier crop or turn is
 removed, because its points are in root pixels and are mapped through the frame at replay.
 
-**Steps (both PIXEL tools, so they keep size and place):**
+**Steps (both PIXEL tools, so they keep size and place; project files with them are version 7,
+and `CLEAN_UP_TOOLS` stays pinned to the four version 6 tools):**
 - `{ tool: 'brush'; mode: 'erase' | 'restore'; radius: number; points: number[] }`
-  - `radius` in root pixels, 1 to 2000. `points` is flat `x, y` pairs in root pixels, 1 to 4000
-    points (2 to 8000 numbers), each inside the root (with the radius as margin).
-  - The stroke is hard-edged: covered pixels are fully erased or fully restored, so it never adds
-    soft pixels (they print badly).
+  - `radius` in root pixels, 0.7 to 2000. `points` is flat `x, y` pairs in whole root pixels, 1
+    to 4000 points, each within the radius of the root.
+  - Rasterising rule at every scale: a pixel is covered when its centre lies within the radius
+    of a segment (radius never under half a pixel's diagonal, so a dot always covers a pixel).
+  - Hard-edged: covered pixels are fully erased or fully restored, so the brush adds no soft
+    pixels. A soft Background rim next to a stroke keeps its own soft pixels; that is expected.
   - **Restore** copies the pixels as they are with only Crop, Turn and Adjust applied up to this
-    step: what the earlier clean-up steps and strokes removed comes back, in its adjusted colour.
-    Replay keeps that plain copy in step with the image only when the recipe has a restore stroke.
-- `{ tool: 'area'; x: number; y: number; tolerance: number }`
-  - Tap to erase: the pixels connected to the tapped one (4-connected) whose colour is within the
-    Lab tolerance (0 to 100) of it become transparent. A tap on a transparent pixel adds nothing.
+    step: what earlier clean-up steps and strokes removed comes back, in its adjusted colour. It
+    is computed from the root for the covered pixels only: replay keeps a map from the image's
+    pixels to the root copy's (crop and turn are exact pixel moves) and the list of Adjust runs so
+    far, so no second full-size copy is held.
+- `{ tool: 'area'; x: number; y: number; colour: string; tolerance: number; reach: number }`
+  - Tap to erase: pixels connected (4-connected) to the seed whose colour is within the Lab
+    tolerance (0 to 100) of `colour` become transparent. `colour` is the tapped preview pixel's,
+    stored so the preview and full size fill from the same reference. `reach` is the tapped
+    preview pixel's footprint in root pixels (`ceil(1 / previewScale)`, 1 to 64). At replay the
+    seed is the nearest pixel within `max(1, ceil(reach * scale))` of (x, y) that is within the
+    tolerance; none, nothing. So full size searches the whole footprint the preview pixel covered.
+  - A drag in Tap area mode does nothing.
+  - A tap on a clear preview pixel commits nothing.
+  - Residual: a 1 px gap in an outline can be closed on the downscaled preview and open at full
+    size, so the full-size fill escapes through it (the same class as Background From edges). A
+    region narrower than about 2 preview pixels has no pure preview pixel, so its stored colour
+    is a blend: outside the guarantee, like the brush's precision.
 
-**Tool (`ui/tools/erase.ts`, key E, `pans: false`):**
+**Preview and full size:** the preview is at most 1600 px, so at a stroke's start the radius is
+raised to at least half a preview pixel's diagonal (`Math.SQRT1_2 / previewScale` root pixels). Erase precision is
+therefore the preview's: about 3.7 root px on a 6000 px photo, 0.3 mm at 300 DPI. A full-size
+render of the zoomed-in view is a later option.
+
+**Tool (`ui/tools/erase.ts`, label Erase, key X, `pans: false`):**
 - Mode: Erase, Restore, Tap area. Size slider in screen pixels (converted to root pixels when a
   stroke starts, so zooming in gives a finer stroke). Tolerance slider for Tap area.
+- On a computer a circle of the brush size follows the pointer and shows while the slider moves.
+- Event flow: the tool listens on `stage.element` and never stops propagation, so the stage sees
+  every pointer. `setGestures` gains `doubleTap`, which the tool turns off (two quick taps in Tap
+  area are two taps, not a zoom). With `pans: false` one finger neither pans nor compares; the
+  mouse wheel and trackpad still pan and zoom on a computer, on purpose.
 - While dragging, the stroke draws on the stage overlay; lifting commits it with `ctx.commit` as
-  one undoable step. Mode and size survive the reopen after each commit.
-- A second finger before the stroke has moved past 6 px cancels it, and the stage pinches.
-- Points closer than a quarter of the radius to the last kept point are dropped; a stroke that
-  reaches 4000 points is committed and the next one starts where it ended.
+  one undoable step. Any second finger cancels the stroke in progress (nothing is committed) and
+  the stage pinches. Mode, size and tolerance live at module level, so they survive the reopen
+  after each commit.
+- Points are kept when at least a quarter of the radius from the last kept one, rounded to whole
+  root pixels, and simplified (Ramer-Douglas-Peucker at 0.5 px) on commit. A stroke stops growing
+  at 4000 points: the drawn line visibly stops there, and lifting commits what was drawn.
+- The recipe cap (500 steps) is checked when a step is added: past it the editor says "An edit
+  holds at most 500 steps. Remove some in History." (today it is only checked on load, which
+  would drop the edit).
 
 **Tests:**
-- unit `an erase stroke clears a capsule and nothing outside it`
-- unit `restore brings back pixels a background step removed`
-- unit `a stroke after a crop stays in place when the crop is removed`
-- unit `tap area erases only the connected region`
-- unit `preview at scale 0.25 erases the same place as full size`
-- unit validate: radius and point bounds, odd point count refused
+- unit `an erase stroke clears a capsule and nothing outside it`, `never leaves a soft pixel`
+- unit `restore brings back pixels a background step removed, in their adjusted colour`
+- unit `restore after a turn and an adjust brings back the adjusted colour in place`
+- unit `a stroke after a crop stays in place when the crop is removed`, the same for a turn
+- unit `tap area erases only the connected region`, `a tap off the photo changes nothing`
+- unit `the preview at scale 0.25 matches the downscaled full-size result within 1 preview px`,
+  for the brush and the area fill, including a tap one preview pixel inside a region's edge
+- unit validate: radius and point bounds, odd point count refused, area colour; project file:
+  brush or area writes 7, clean-up only still writes 6, a newer version is refused
+- unit tool keys are unique; History labels Erase, Restore, Erase area
 - e2e: one drag adds one Erase step; Restore after Background brings back the centre; Tap area on
-  the ring's white inside clears only that; phone: a second finger cancels the stroke.
+  the ring's white inside clears only that; two quick taps add two steps and keep the zoom; mode
+  and size survive the reopen; phone: a second finger cancels the stroke.
 
 ### Task 3.4: Edges and Knockout
 
@@ -983,11 +1018,102 @@ and rail.
 **Result:** a "What we did" list with a switch per fix. "Nothing to fix" shows when the list is
 empty.
 
+**Revised (2026-12-14, decided while the owner is away):**
+- **Release:** Phase 3b (Erase) and Phase 4 ship in one release, so project files stay at
+  version 7 for both (one CI run, one deploy).
+- **Tool:** id `fix`, label "Fix for print", key F, first in the rail. It opens by analysing the
+  photo before it (`ctx.plain()` for the pixels, `ctx.softCount()` for the full-size soft share)
+  and lists the fixes that apply, each with a switch, all on. The preview shows `before` plus the
+  steps of the fixes that are on (and the dots when the halftone fix is on). Apply adds them in
+  one undoable change, named "Fix for print". Each added step is an ordinary step afterwards: it
+  can be opened from History and changed like one added by hand.
+- **Panel interface:** `ToolPanel.preview()` and `apply()` may return a list of steps; the
+  screen appends them all. A panel with `halftone()` and steps applies both in one change.
+- **Rules** (`planFixes(img, facts): Fix[]` in `src/photo/fix-for-print.ts`, `facts` =
+  `{ soft: SoftCount, pxPerMm, halftone }`; `Fix = { id; label; steps: EditStep[]; halftone? }`):
+  1. **Background:** the image has no clear pixel and `detectBorderColour` finds one colour:
+     a Background step with that colour and `BACKGROUND_DEFAULTS`. Label "Remove the <hex>
+     background".
+  2. **Fringe:** only with rule 1: Edges `{ shrink: 0, fringe: true }`. Label "Clean the edge".
+  3. **Specks:** a new pixel step `{ tool: 'specks'; maxAlpha: 1..254; maxArea: 1..100000 }`
+     (root pixels). It clears each 8-connected group of inked pixels whose pixels all have alpha
+     at most `maxAlpha` and whose size is at most `maxArea` (scaled by scale² on the preview, at
+     least 1). Faint pixels touching stronger ink are part of its group and stay, so
+     anti-aliased edges are untouched. The fix uses `maxAlpha` 40 and 2 mm² of area, and is
+     listed when the step changes the analysed image. Label "Remove N faint specks".
+  4. **Halftone:** the full-size soft share is at least `HALFTONE_SHARE` and the design has no
+     halftone: Clean fades on `DEFAULT_SHIRT` with the smallest-dot preference. Label "Print the
+     soft parts as halftone dots".
+- **Empty:** "Nothing to fix" shows, and Apply adds nothing.
+
+**Revised after the CTO plan review (84, no blocker):**
+- **Facts at full size (M1).** The preview averages alpha, so it invents soft pixels and hides
+  clear ones. The engine's soft-count request becomes `analyse(steps, specks?)`, run on the full
+  image and cached by its steps like `softCount`. It returns `{ clear, soft, inked, specks,
+  changed }`: the clear pixel count, the soft and inked counts, the number of specks groups the
+  given specks settings would clear, and whether the last step changed any pixel. The panel shows
+  "Checking…" until two passes answer:
+  1. `before`: rule 1 needs `clear === 0`.
+  2. `before` plus the steps of rules 1 to 3: rule 2 is listed only if Edges changed pixels,
+     rule 3 only if `specks > 0` (N is that count), and rule 4 reads the soft share of this pass,
+     so a faint haze removed by rule 3 no longer turns on halftone.
+- **Specks does nothing on the preview (M2).** A small strong dot averages to a low alpha on a
+  downscaled preview and would show as removed while Done keeps it. So a specks step replayed at
+  scale < 1 leaves the pixels alone; the label carries the full-size count, and Done removes
+  exactly what full size decides. The preview may show a faint speck that goes at Done, never the
+  reverse.
+- **History:** `specks` has no panel, so like brush and area it can be deleted from History but
+  not opened. Label "Remove faint specks".
+- **Panel list form:** a list from `preview()` or `apply()` is only for new steps (the panel was
+  not opened from History). `applyTool` gets one path for a panel that returns steps and a
+  halftone: it appends the steps and sets the halftone in one `change`, so one undo removes both.
+- **Halftone on by default** on purpose: a soft share this high prints badly without dots.
+  Clean fades is `mode: 'soft'`, so `DEFAULT_SHIRT` only paints the preview background; no shirt
+  picker here.
+- **Labels:** "Remove the white background" and "Remove the black background" for those two
+  colours, the hex for any other.
+- **Specks area** is in root pixels, worked out from the design's current size; copies at another
+  size share the step, which is fine.
+
+**Revised after the second CTO plan review (87, no blocker):**
+- **Wide soft areas only (M3).** A removed background leaves a soft edge, and anti-aliasing a
+  soft ring, so the raw soft share of a thin logo is 20 to 80%. Rule 4 compares `wide / inked`
+  with `HALFTONE_WIDE_SHARE` (0.1, in `src/photo/halftone.ts`): `SoftCount.wide` counts the soft
+  pixels with no clear or solid pixel within 2 px (the soft mask eroded by 2, Chebyshev). A glow
+  keeps most of its pixels; an edge band 4 px wide or less keeps none. The Transparency tool's
+  "Use halftone instead" button uses the same measure; its readout keeps the raw share.
+- **How it runs.** One worker request replays `before` at full size and tries the fixes on that
+  image in order (Background, Edges and specks have no coordinates, so this is exact).
+  `applyEdges` returns how many pixels it changed, so no copy of the image is needed.
+- **The specks count** leaves out groups whose pixels are all at alpha 10 or less: Done clears
+  those anyway, so N is the specks the fix really removes.
+- **Found while building:** "Clean the edge" follows the background removal (`Fix.needs`), so
+  switching the background fix off switches it off and disables it. Opening the Photo Editor
+  dismisses the sheet's action toasts ("1 image has a background. Remove it?"): on a phone the
+  toast covered the editor's controls for 15 seconds, and its action would change the sheet under
+  an open edit. A glow flattened onto white gets only the background fix: removing the background
+  leaves the glow opaque apart from a 2 px soft rim, so it has no wide soft area to screen.
+- **"Checking…"** disables Apply until the answer comes. The answer is cached by the steps, so
+  reopening is instant. A check that is running cannot be cancelled yet; previews wait behind it
+  (known limitation).
+
 **Tests:**
 - `white-border JPEG gets background and fringe fixes`
 - `a glow gets Clean fades`
 - `a clean PNG gets "Nothing to fix"`
 - `switching a fix off restores its pixels`
+- `the fixes with halftone go in one undo`
+- unit `specks clears a faint isolated group and keeps faint pixels touching the art`
+- unit `a 2 px strong dot is kept at full size and on the preview`
+- unit `specks leaves the preview alone`
+- unit `pre-screened art (a grid of 3 px dots) gets no specks fix`
+- unit `an image with a few clear pixels gets no background fix` (full-size facts)
+- unit `no halftone fix when the specks fix brings the soft share under the threshold`
+- unit `fringe is listed only when it changes pixels`
+- unit `white-border JPEG of thin text gets no halftone fix`; `softCount` counts a glow as wide and
+  an edge ring as not
+- unit validate specks bounds; project file: specks writes 7; History cannot open specks; key F
+  is unique
 
 ---
 

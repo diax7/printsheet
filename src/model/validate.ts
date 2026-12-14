@@ -20,6 +20,14 @@ import {
 import { resultFrame } from '@/photo/frame';
 import { LOOKS, type HalftoneLook, type HalftoneSettings } from '@/photo/halftone';
 import {
+  MAX_AREA_REACH,
+  MAX_BRUSH_RADIUS,
+  MAX_STROKE_POINTS,
+  MIN_BRUSH_RADIUS,
+  strokesFit,
+} from '@/photo/ops/brush';
+import { MAX_SPECK_AREA } from '@/photo/ops/specks';
+import {
   EDIT_TOOLS,
   MAX_EDIT_STEPS,
   type EditStep,
@@ -205,22 +213,56 @@ function px(v: unknown, what: string, min: number, max: number): number {
 }
 
 type StepFields = Record<string, unknown>;
+type RootSize = { widthPx: number; heightPx: number };
+
+/**
+ * A stroke's points: x, y pairs in root pixels, each within the radius of the root (a stroke
+ * may start just off the photo's edge), at most `MAX_STROKE_POINTS` points.
+ */
+function strokePoints(v: unknown, at: string, root: RootSize, radius: number): number[] {
+  if (!Array.isArray(v) || v.length < 2 || v.length > MAX_STROKE_POINTS * 2 || v.length % 2) {
+    throw new InvalidSheetError(`${at} needs 1 to ${MAX_STROKE_POINTS} points`);
+  }
+  const margin = Math.ceil(radius);
+  return v.map((n, i) =>
+    px(n, `${at} point`, -margin, (i % 2 ? root.heightPx : root.widthPx) + margin),
+  );
+}
+
+/** A colour like #ffffff. */
+function hexColour(v: unknown, at: string): string {
+  if (typeof v !== 'string' || !HEX_COLOUR.test(v)) {
+    throw new InvalidSheetError(`${at} colour must be a colour like #ffffff`);
+  }
+  return v;
+}
 
 /** The clean-up steps: each value inside the range its tool can set. */
 const PIXEL_STEPS = {
-  background: (v: StepFields, at: string) => {
-    const colour = v['colour'];
-    if (typeof colour !== 'string' || !HEX_COLOUR.test(colour)) {
-      throw new InvalidSheetError(`${at} colour must be a colour like #ffffff`);
-    }
+  brush: (v: StepFields, at: string, root: RootSize) => {
+    const radius = num(v['radius'], `${at} size`, MIN_BRUSH_RADIUS, MAX_BRUSH_RADIUS);
     return {
-      tool: 'background' as const,
-      colour,
-      tolerance: num(v['tolerance'], `${at} tolerance`, 0, 100),
-      mode: oneOf(v['mode'], `${at} mode`, ['edges', 'everywhere'] as const),
-      soft: bool(v['soft'], `${at} soft edge`),
+      tool: 'brush' as const,
+      mode: oneOf(v['mode'], `${at} mode`, ['erase', 'restore'] as const),
+      radius,
+      points: strokePoints(v['points'], at, root, radius),
     };
   },
+  area: (v: StepFields, at: string, root: RootSize) => ({
+    tool: 'area' as const,
+    x: num(v['x'], `${at} point`, 0, root.widthPx),
+    y: num(v['y'], `${at} point`, 0, root.heightPx),
+    colour: hexColour(v['colour'], at),
+    tolerance: num(v['tolerance'], `${at} tolerance`, 0, 100),
+    reach: px(v['reach'], `${at} reach`, 1, MAX_AREA_REACH),
+  }),
+  background: (v: StepFields, at: string) => ({
+    tool: 'background' as const,
+    colour: hexColour(v['colour'], at),
+    tolerance: num(v['tolerance'], `${at} tolerance`, 0, 100),
+    mode: oneOf(v['mode'], `${at} mode`, ['edges', 'everywhere'] as const),
+    soft: bool(v['soft'], `${at} soft edge`),
+  }),
   edges: (v: StepFields, at: string) => ({
     tool: 'edges' as const,
     shrink: px(v['shrink'], `${at} shrink`, 0, 2) as 0 | 1 | 2,
@@ -231,6 +273,11 @@ const PIXEL_STEPS = {
     colour: oneOf(v['colour'], `${at} colour`, ['black', 'white'] as const),
     fade: num(v['fade'], `${at} fade`, 0, 100),
     tolerance: num(v['tolerance'], `${at} tolerance`, 0, 50),
+  }),
+  specks: (v: StepFields, at: string) => ({
+    tool: 'specks' as const,
+    maxAlpha: px(v['maxAlpha'], `${at} strength`, 1, 254),
+    maxArea: px(v['maxArea'], `${at} size`, 1, MAX_SPECK_AREA),
   }),
   // "show" only marks soft pixels on the preview; a saved step always fixes them.
   transparency: (v: StepFields, at: string) => ({
@@ -254,7 +301,7 @@ function parseEditStep(
   }
   const id = stepId(v['id'], `Edit step ${index + 1} id`, seen);
   if (Object.hasOwn(PIXEL_STEPS, tool)) {
-    return { id, ...PIXEL_STEPS[tool as keyof typeof PIXEL_STEPS](v, at) };
+    return { id, ...PIXEL_STEPS[tool as keyof typeof PIXEL_STEPS](v, at, root) };
   }
   if (tool === 'crop') {
     const r = isRecord(v['rect']) ? v['rect'] : {};
@@ -308,6 +355,19 @@ function parseTrim(
   };
 }
 
+/** The recipe's steps, each checked, within the step cap and the brush replay budget. */
+function parseSteps(v: unknown[], root: { widthPx: number; heightPx: number }): EditStep[] {
+  if (v.length > MAX_EDIT_STEPS) {
+    throw new InvalidSheetError(`an edit has at most ${MAX_EDIT_STEPS} steps`);
+  }
+  const seen = new Set<string>();
+  const steps = v.map((s, i) => parseEditStep(s, i, root, seen));
+  if (!strokesFit(steps, root.widthPx, root.heightPx)) {
+    throw new InvalidSheetError('the edit has more brush strokes than can be replayed');
+  }
+  return steps;
+}
+
 /**
  * A checked copy of an image's edit recipe. `selfId` is the edited image's own id; `roots` lists
  * the other images it may point at. Throws `InvalidSheetError` naming what is wrong.
@@ -323,11 +383,7 @@ export function parseImageEdit(v: unknown, selfId: string, roots: EditRoots): Im
   if (root.edited)
     throw new InvalidSheetError('an edit must start from an image, not an edited image');
   if (root.vector) throw new InvalidSheetError('an edit must start from an image, not a vector');
-  if (v['steps'].length > MAX_EDIT_STEPS) {
-    throw new InvalidSheetError(`an edit has at most ${MAX_EDIT_STEPS} steps`);
-  }
-  const seen = new Set<string>();
-  const steps = v['steps'].map((s, i) => parseEditStep(s, i, root, seen));
+  const steps = parseSteps(v['steps'], root);
   const edit: ImageEdit = { originalId, steps, trim: parseTrim(v['trim'], steps, root) };
   if (v['fromVector'] !== undefined) {
     const fromVector = text(v['fromVector'], 'the edit vector');
