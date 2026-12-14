@@ -24,6 +24,7 @@ import { wholeGroup } from '@/model/groups';
 import { openQuantityDialog } from '@/editor/quantity';
 import { el, icon } from '@/editor/dom';
 import { closeMenu, isMenuOpenFrom, openMenu, SEPARATOR, type MenuEntry } from '@/editor/menu';
+import { canEditPhoto } from '@/photo/ui/screen';
 import type { Store } from '@/store/store';
 
 export interface ActionBarDeps {
@@ -37,6 +38,8 @@ export interface ActionBarDeps {
   surface: HTMLElement;
   /** Starts Arrange for these designs. */
   arrange(ids: readonly string[]): void;
+  /** Opens the Photo Editor on this design's image. */
+  editPhoto(id: string): void;
 }
 
 export interface BarButton {
@@ -55,10 +58,26 @@ const selected = (store: Store): Design[] => {
   return sheet.designs.filter((d) => selection.includes(d.id));
 };
 
+/** Edit photo, for a design whose image the Photo Editor opens. */
+export function photoButton(deps: ActionBarDeps, d: Design): BarButton[] {
+  if (!canEditPhoto(deps.store.get().assets.get(d.assetId))) return [];
+  return [
+    {
+      action: 'photo',
+      icon: 'photo',
+      label: 'Edit photo',
+      title: d.locked ? 'Unlock to edit the photo' : 'Crop and adjust the image',
+      disabled: d.locked,
+      run: () => deps.editPhoto(d.id),
+    },
+  ];
+}
+
 export function singleButtons(deps: ActionBarDeps, d: Design): BarButton[] {
   const { store } = deps;
   const ids = [d.id];
   return [
+    ...photoButton(deps, d),
     {
       action: 'duplicate',
       icon: 'duplicate',

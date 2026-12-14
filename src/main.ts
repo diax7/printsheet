@@ -45,6 +45,7 @@ import { Packer } from '@/model/packer';
 import { bandsFor, fallbackTop } from '@/model/pages';
 import { mountLayoutControls } from '@/editor/layout-controls';
 import { mountActionBar } from '@/editor/action-bar';
+import { offerPhotoSession, openPhotoEditor } from '@/photo/ui/screen';
 import { mountSpacePan } from '@/editor/space-pan';
 import { mountShortcutsKey } from '@/editor/shortcuts';
 import { mountTopbar } from '@/editor/topbar';
@@ -112,7 +113,10 @@ const inspector = mountInspector(
   store,
   () => prefs.allowRotate,
   (v) => setPrefs({ ...prefs, allowRotate: v }),
-  (ids) => void arrange.run(ids),
+  {
+    arrange: (ids) => void arrange.run(ids),
+    editPhoto: (id) => void openPhotoEditor({ store, designId: id }),
+  },
   { get: getPrefs, set: setPrefs },
 );
 const selectionDeps = {
@@ -122,6 +126,7 @@ const selectionDeps = {
   scroller: byId('scroller'),
   surface: byId('viewport'),
   arrange: (ids: readonly string[]) => void arrange.run(ids),
+  editPhoto: (id: string) => void openPhotoEditor({ store, designId: id }),
 };
 const actionBar = mountActionBar(selectionDeps);
 const phoneShell = mountPhoneShell({ ...selectionDeps, app: byId('app'), stage: byId('stage') });
@@ -407,7 +412,7 @@ byId('export').addEventListener('click', () => openExportDialog(store, getPrefs,
 async function openProject(file: Blob): Promise<void> {
   await started;
   try {
-    const { sheet, assets, dropped } = await parseProject(file);
+    const { sheet, assets, dropped, editsDropped } = await parseProject(file);
     if (
       store.get().sheet.designs.length &&
       !(await confirmDialog(
@@ -430,6 +435,7 @@ async function openProject(file: Blob): Promise<void> {
     store.load(sheet, assets);
     toast('Project opened.');
     if (dropped) toast(droppedMessage(dropped, 'opened'), 'error');
+    if (editsDropped) toast(editsDroppedMessage(editsDropped), 'error');
   } catch (error) {
     toast(error instanceof Error ? error.message : String(error), 'error');
   }
@@ -549,13 +555,14 @@ async function openRecentSheet(id: string, copy: boolean): Promise<void> {
     toast(failed, 'error');
     return;
   }
-  const { header, sheet, assets, dropped } = target;
+  const { header, sheet, assets, dropped, editsDropped } = target;
   autosave.pause(false);
   evictPreviews(new Set(assets.keys()));
   setLink(copy ? { id: newSheetId() } : { id: header.id, savedAt: header.savedAt });
   store.load(sheet, assets);
   canvasView.fitWidth();
   if (dropped) toast(droppedMessage(dropped, 'opened'), 'error');
+  if (editsDropped) toast(editsDroppedMessage(editsDropped), 'error');
   void refreshRecentStart();
 }
 
@@ -814,6 +821,12 @@ Object.assign(window, {
   },
 });
 
+function editsDroppedMessage(count: number): string {
+  return count === 1
+    ? 'One image lost its edit history. It stays on the sheet as it is.'
+    : `${count} images lost their edit history. They stay on the sheet as they are.`;
+}
+
 function droppedMessage(count: number, verb: string): string {
   return `${count} design${count === 1 ? '' : 's'} could not be ${verb} (damaged, or the image is missing). The rest of the sheet is here.`;
 }
@@ -841,6 +854,7 @@ async function start(): Promise<void> {
       store.load(emptySheet(saved.sheet.settings), new Map());
     }
     if (saved?.dropped) toast(droppedMessage(saved.dropped, 'restored'), 'error');
+    if (saved?.editsDropped) toast(editsDroppedMessage(saved.editsDropped), 'error');
   } catch (error) {
     // Leave the saved data alone so nothing more is lost; saving resumes on New or Open.
     autosave.pause(true);
@@ -854,6 +868,7 @@ async function start(): Promise<void> {
   }
   void requestPersistence();
   void refreshRecentStart();
+  void offerPhotoSession(store);
   renderAll();
   canvasView.fitWidth();
   document.body.dataset['ready'] = 'true';

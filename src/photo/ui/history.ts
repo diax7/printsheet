@@ -1,0 +1,85 @@
+/**
+ * The History list: every step by name, newest first. Tapping a step shows the image as it was
+ * after that step; each step can be edited (its tool reopens with its settings) or removed; and
+ * "Back to original" removes them all. Each change is one undoable step of the editor.
+ */
+import { el } from '@/editor/dom';
+import type { EditStep } from '@/photo/types';
+
+export interface HistoryActions {
+  /** Shows the image after the first `count` steps; null shows them all again. */
+  preview(count: number | null): void;
+  edit(index: number): void;
+  remove(index: number): void;
+  backToOriginal(): void;
+}
+
+export function stepLabel(step: EditStep): string {
+  if (step.tool === 'crop') return 'Crop';
+  if (step.tool === 'adjust') return 'Adjust';
+  const flipped = step.flipX || step.flipY;
+  if (step.quarter === 0) return 'Flip';
+  return flipped ? 'Rotate and flip' : 'Rotate';
+}
+
+/** Whether a step's tool can reopen with its settings. Turns have no settings to change. */
+const editable = (step: EditStep): boolean => step.tool !== 'turn';
+
+function row(
+  label: string,
+  count: number,
+  shown: number | null,
+  actions: HistoryActions,
+  ...extra: HTMLElement[]
+): HTMLElement {
+  const pressed = shown === count;
+  const pick = el('button', {
+    type: 'button',
+    class: 'pe-step-pick',
+    'aria-pressed': String(pressed),
+    text: label,
+    title: pressed ? 'Show the latest result again' : 'Show the image at this step',
+  });
+  pick.addEventListener('click', () => actions.preview(pressed ? null : count));
+  return el('li', { class: 'pe-step', 'data-count': count }, pick, ...extra);
+}
+
+function small(text: string, label: string, run: () => void): HTMLButtonElement {
+  const b = el('button', {
+    type: 'button',
+    class: 'btn btn-quiet pe-step-btn',
+    text,
+    'aria-label': label,
+  });
+  b.addEventListener('click', run);
+  return b;
+}
+
+/** Fills `list` with the steps; `shown` is the step count being previewed, if any. */
+export function renderHistory(
+  list: HTMLElement,
+  steps: readonly EditStep[],
+  shown: number | null,
+  actions: HistoryActions,
+): void {
+  const rows = steps
+    .map((step, index) => {
+      const label = stepLabel(step);
+      const edit = editable(step)
+        ? [small('Edit', `Edit ${label}, step ${index + 1}`, () => actions.edit(index))]
+        : [];
+      const remove = small('Remove', `Remove ${label}, step ${index + 1}`, () =>
+        actions.remove(index),
+      );
+      return row(label, index + 1, shown, actions, ...edit, remove);
+    })
+    .toReversed();
+  const back = el('button', {
+    type: 'button',
+    class: 'btn btn-quiet pe-step-btn',
+    text: 'Back to original',
+    disabled: steps.length === 0,
+  });
+  back.addEventListener('click', () => actions.backToOriginal());
+  list.replaceChildren(...rows, row('Original', 0, shown, actions, back));
+}

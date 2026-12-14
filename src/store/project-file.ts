@@ -14,6 +14,7 @@
  * and opening uses Blob slices, so images are not copied into memory twice.
  */
 import { validateSheetLenient } from '@/model/validate';
+import { restoreEdits, usedAssetIds } from '@/store/used-assets';
 import { isFileFormat } from '@/image/format';
 import {
   MAX_SIZE_MM,
@@ -30,11 +31,16 @@ export const PROJECT_MAGIC = 'PSHEET01';
  * between them); one long sheet is still written as version 1, so older copies of the app keep
  * opening it, while they refuse a split job instead of showing it as one sheet with gaps.
  * Version 3 marks vector designs, whose source files older copies would not keep.
+ * Version 4 marks photo edits, whose originals older copies would drop when they clean up.
  */
-export const PROJECT_VERSION = 3;
+export const PROJECT_VERSION = 4;
 
-/** The lowest version that holds this sheet: 3 with a vector design, 2 for a split job, else 1. */
+/**
+ * The lowest version that holds this sheet: 4 with a photo edit, 3 with a vector design, 2 for a
+ * split job, else 1.
+ */
 export function formatVersion(sheet: Sheet, assets: ReadonlyMap<string, ImageAsset>): number {
+  if (sheet.designs.some((d) => assets.get(d.assetId)?.edit)) return 4;
   if (sheet.designs.some((d) => assets.get(d.assetId)?.vector)) return 3;
   return sheet.settings.layout === 'split' ? 2 : 1;
 }
@@ -51,6 +57,8 @@ interface AssetEntry {
   hasTransparency: boolean;
   format?: FileFormat;
   vector?: Omit<VectorSource, 'blob'>;
+  /** The edit as written; checked against the other images once they are read. */
+  edit?: unknown;
   offset: number;
   size: number;
 }
@@ -76,7 +84,8 @@ export async function serializeProject(
   sheet: Sheet,
   assets: ReadonlyMap<string, ImageAsset>,
 ): Promise<Blob> {
-  const used = [...new Set(sheet.designs.map((d) => d.assetId))];
+  const designImages = new Set(sheet.designs.map((d) => d.assetId));
+  const used = [...usedAssetIds(sheet, assets)];
   const entries: AssetEntry[] = [];
   const sources: SourceEntry[] = [];
   const blobs: Blob[] = [];
@@ -89,6 +98,8 @@ export async function serializeProject(
   };
   for (const id of used) {
     const asset = assets.get(id);
+    // A missing original only loses its edit history when opened; a missing design image is fatal.
+    if (!asset && !designImages.has(id)) continue;
     if (!asset) throw new Error(`Cannot save: the image for a design is missing (${id})`);
     const { vector } = asset;
     if (vector && !sources.some((s) => s.id === vector.sourceId)) {
@@ -103,6 +114,7 @@ export async function serializeProject(
       hasTransparency: asset.hasTransparency,
       ...(asset.format ? { format: asset.format } : {}),
       ...(vector ? { vector: withoutBlob(vector) } : {}),
+      ...(asset.edit ? { edit: asset.edit } : {}),
       offset: append(asset.blob),
       size: asset.blob.size,
     });
@@ -203,7 +215,7 @@ function checkSource(v: unknown, dataSize: number): SourceEntry {
 
 function checkEntry(v: unknown, dataSize: number, sourceIds: ReadonlySet<string>): AssetEntry {
   if (!isRecord(v)) throw damaged('image list');
-  const { id, name, widthPx, heightPx, hasTransparency, format, vector, offset, size } = v;
+  const { id, name, widthPx, heightPx, hasTransparency, format, vector, edit, offset, size } = v;
   if (
     typeof id !== 'string' ||
     id.length === 0 ||
@@ -231,6 +243,7 @@ function checkEntry(v: unknown, dataSize: number, sourceIds: ReadonlySet<string>
     hasTransparency,
     ...(isFileFormat(format) ? { format } : {}),
     ...(vector === undefined ? {} : { vector: checkVector(vector, sourceIds) }),
+    ...(edit === undefined ? {} : { edit }),
     offset,
     size,
   };
@@ -284,9 +297,12 @@ async function readHeader(
  * Open a project file. Designs that cannot be used (malformed, or their image is missing) are
  * left out and counted in `dropped`; anything wrong with the file's structure refuses it.
  */
-export async function parseProject(
-  file: Blob,
-): Promise<{ sheet: Sheet; assets: Map<string, ImageAsset>; dropped: number }> {
+export async function parseProject(file: Blob): Promise<{
+  sheet: Sheet;
+  assets: Map<string, ImageAsset>;
+  dropped: number;
+  editsDropped: number;
+}> {
   const { header, dataStart } = await readHeader(file);
   const { entries, sources } = checkLists(header, file.size - dataStart);
 
@@ -299,6 +315,14 @@ export async function parseProject(
   // Copy out only the images a usable design needs. The bytes are copied because a slice stays
   // tied to the file and breaks if the file is moved later.
   const used = new Set(layout.sheet.designs.map((d) => d.assetId));
+  // An edited image also needs its original (and the vector it came from), if the file has them.
+  const ids = new Set(entries.map((e) => e.id));
+  for (const e of entries.filter((x) => used.has(x.id) && isRecord(x.edit))) {
+    const edit = e.edit as Record<string, unknown>;
+    for (const ref of [edit['originalId'], edit['fromVector']]) {
+      if (typeof ref === 'string' && ids.has(ref)) used.add(ref);
+    }
+  }
   const copy = async (e: { offset: number; size: number }, type: string): Promise<Blob> =>
     new Blob(
       [await file.slice(dataStart + e.offset, dataStart + e.offset + e.size).arrayBuffer()],
@@ -307,7 +331,9 @@ export async function parseProject(
   // One Blob per source file, shared by every design cut from it.
   const sourceBlobs = new Map<string, Blob>();
   const assets = new Map<string, ImageAsset>();
+  const edits = new Map<string, unknown>();
   for (const e of entries.filter((x) => used.has(x.id))) {
+    if (e.edit !== undefined) edits.set(e.id, e.edit);
     let vector: VectorSource | undefined;
     if (e.vector) {
       const entry = sources.find((s) => s.id === e.vector?.sourceId) as SourceEntry;
@@ -326,5 +352,6 @@ export async function parseProject(
       blob: await copy(e, 'image/png'),
     });
   }
-  return { sheet: layout.sheet, assets, dropped: layout.dropped };
+  const editsDropped = restoreEdits(assets, edits);
+  return { sheet: layout.sheet, assets, dropped: layout.dropped, editsDropped };
 }

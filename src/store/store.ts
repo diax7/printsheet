@@ -3,6 +3,7 @@
  * selection. Views subscribe and re-render from it; they change it only through these methods.
  */
 import { History } from '@/store/history';
+import { usedAssetIds } from '@/store/used-assets';
 import type { ShapeMask } from '@/model/mask';
 import type { ImageAsset, Sheet } from '@/model/types';
 
@@ -131,7 +132,9 @@ export function createStore(
 
     referencedAssetIds() {
       const ids = new Set<string>();
-      for (const sheet of history.all()) for (const d of sheet.designs) ids.add(d.assetId);
+      for (const sheet of history.all()) {
+        for (const id of usedAssetIds(sheet, state.assets)) ids.add(id);
+      }
       return ids;
     },
 

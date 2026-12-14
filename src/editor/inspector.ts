@@ -31,6 +31,7 @@ import { printSizeChips, type PrefsAccess } from '@/editor/print-size-chips';
 import { PART, quantityControl } from '@/editor/quantity';
 import { shownPrintSizes } from '@/prefs';
 import { openShortcuts } from '@/editor/shortcuts';
+import { canEditPhoto } from '@/photo/ui/screen';
 import type { Store } from '@/store/store';
 
 interface Ctx {
@@ -40,7 +41,15 @@ interface Ctx {
   setAllowRotate(v: boolean): void;
   /** Starts Arrange for these designs (it runs in the background and commits when done). */
   arrange(ids: readonly string[]): void;
+  /** Opens the Photo Editor on a design's image. */
+  editPhoto(id: string): void;
   prefs: PrefsAccess;
+}
+
+/** What the inspector's buttons start outside it. */
+export interface InspectorActions {
+  arrange(ids: readonly string[]): void;
+  editPhoto(id: string): void;
 }
 
 function iconButton(
@@ -325,6 +334,20 @@ function groupOf(ctx: Ctx, d: Design): DesignGroup {
   return found ?? { key, ids: [d.id], top: d };
 }
 
+/** Edit photo, under the preview, for an image the Photo Editor opens. */
+function photoSection(ctx: Ctx, d: Design): HTMLElement | null {
+  if (!canEditPhoto(ctx.store.get().assets.get(d.assetId))) return null;
+  const button = textButton(
+    'photo',
+    'Edit photo',
+    () => ctx.editPhoto(d.id),
+    'btn btn-outline pe-open',
+    d.locked,
+  );
+  button.title = d.locked ? 'Unlock to edit the photo' : 'Crop and adjust the image';
+  return section(button);
+}
+
 function renderSingle(ctx: Ctx, d: Design): HTMLElement {
   const { sheet, assets } = ctx.store.get();
   const issues = findIssues(sheet, assets, ctx.store.get().masks).get(d.id) ?? [];
@@ -332,6 +355,7 @@ function renderSingle(ctx: Ctx, d: Design): HTMLElement {
     'div',
     { class: 'inspector' },
     summarySection(ctx, d, new Map([[d.id, issues]]), d.locked),
+    photoSection(ctx, d),
     detailsSection(ctx, d, [d.id], d.locked),
     arrangeSection(ctx, d),
     quantitySection(ctx, groupOf(ctx, d)),
@@ -476,7 +500,7 @@ export function mountInspector(
   store: Store,
   getAllowRotate: () => boolean,
   setAllowRotate: (v: boolean) => void,
-  arrange: (ids: readonly string[]) => void,
+  actions: InspectorActions,
   prefs: PrefsAccess,
 ): { render(): void } {
   const host = byId('inspector');
@@ -485,7 +509,8 @@ export function mountInspector(
     commit: (next) => store.commit(next),
     getAllowRotate,
     setAllowRotate,
-    arrange,
+    arrange: (ids) => actions.arrange(ids),
+    editPhoto: (id) => actions.editPhoto(id),
     prefs,
   };
   let lastKey = '';

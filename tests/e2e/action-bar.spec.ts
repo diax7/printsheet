@@ -95,6 +95,7 @@ test('the bar appears below a selected design, centred, without taking focus', a
   expect(box.y).toBeLessThan(design.maxY + 40);
   expect(box.x + box.width / 2).toBeCloseTo((design.minX + design.maxX) / 2, -1);
   await expect(bar(page).getByRole('button')).toHaveText([
+    'Edit photo',
     'Duplicate',
     'Delete',
     'Lock',
@@ -378,6 +379,8 @@ test('keyboard: Alt+F10 and Tab reach the bar, arrows move along it, Escape come
   await page.keyboard.press('ArrowRight');
   await expect(barButton(page, 'Delete')).toBeFocused();
   await page.keyboard.press('ArrowLeft');
+  await page.keyboard.press('ArrowLeft');
+  await expect(barButton(page, 'Edit photo')).toBeFocused();
   await page.keyboard.press('ArrowLeft');
   await expect(barButton(page, 'More')).toBeFocused();
   // The arrows moved focus along the bar, not the design.

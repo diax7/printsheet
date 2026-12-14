@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import { decode } from 'fast-png';
+import { openSession } from '@/photo/client';
+import { replay } from '@/photo/recipe';
+import type { EditStep, Rgba } from '@/photo/types';
+
+function pattern(width: number, height: number): Rgba {
+  const data = new Uint8ClampedArray(width * height * 4);
+  for (let i = 0; i < width * height; i++) data.set([i % 256, (i * 7) % 256, 90, 200], i * 4);
+  return { width, height, data };
+}
+
+const brighter = (n: number): EditStep => ({
+  id: `b${n}`,
+  tool: 'adjust',
+  brightness: n,
+  contrast: 0,
+  saturation: 0,
+});
+
+describe('the editor engine client', () => {
+  it('runs on the main thread when there is no worker', async () => {
+    const session = await openSession(pattern(8, 8));
+    expect(session.onMainThread).toBe(true);
+    session.close();
+  });
+
+  it('latest preview wins and older ones resolve null', async () => {
+    const root = pattern(40, 30);
+    const copy = { ...root, data: root.data.slice() };
+    const session = await openSession(root);
+    const results = await Promise.all([
+      session.preview([brighter(10)]),
+      session.preview([brighter(20)]),
+      session.preview([brighter(30)]),
+    ]);
+    expect(results[0]).toBeNull();
+    expect(results[1]).toBeNull();
+    expect(results[2]?.image.data).toEqual(replay(copy, [brighter(30)], { scale: 1 }).image.data);
+    // Once nothing is waiting, a single request is answered.
+    expect(await session.preview([brighter(5)])).not.toBeNull();
+  });
+
+  it('a failed preview rejects only when it is the newest', async () => {
+    const session = await openSession(pattern(10, 10));
+    const outside: EditStep[] = [
+      { id: 'a', tool: 'crop', rect: { x: 0, y: 0, w: 2, h: 2 } },
+      { id: 'b', tool: 'crop', rect: { x: 5, y: 5, w: 2, h: 2 } },
+    ];
+    await expect(session.preview(outside)).rejects.toThrow(/leaves nothing/);
+    // In flight and failing, but no longer the newest: it resolves null.
+    const failing = session.preview(outside);
+    const newer = session.preview([brighter(2)]);
+    expect(await failing).toBeNull();
+    expect(await newer).not.toBeNull();
+    // Waiting and replaced before it ran: it resolves null too.
+    const first = session.preview([brighter(1)]);
+    const replaced = session.preview(outside);
+    const last = session.preview([brighter(3)]);
+    expect(await replaced).toBeNull();
+    expect(await first).toBeNull();
+    expect(await last).not.toBeNull();
+  });
+
+  it('finish() returns the replayed pixels as a PNG, trimmed and masked', async () => {
+    const root = pattern(300, 200);
+    // A clear border 10 px wide on the left: the turn takes it to the top and the mirror to the bottom.
+    for (let y = 0; y < 200; y++) {
+      for (let x = 0; x < 30; x++) root.data[(y * 300 + x) * 4 + 3] = 0;
+    }
+    const copy = { ...root, data: root.data.slice() };
+    const steps: EditStep[] = [
+      { id: 'c', tool: 'crop', rect: { x: 20, y: 10, w: 250, h: 150 } },
+      { id: 't', tool: 'turn', quarter: 1, flipX: false, flipY: true },
+      brighter(15),
+    ];
+    const session = await openSession(root);
+    const out = await session.finish(steps);
+    const full = replay(copy, steps, { scale: 1 }).image;
+    expect(out.trim).toEqual({ x: 0, y: 0, w: 150, h: 240 });
+    expect([out.widthPx, out.heightPx, out.hasTransparency]).toEqual([150, 240, true]);
+    const png = decode(new Uint8Array(await out.png.arrayBuffer()));
+    expect([png.width, png.height]).toEqual([150, 240]);
+    expect(Uint8ClampedArray.from(png.data)).toEqual(full.data.slice(0, 150 * 240 * 4));
+    expect(out.mask.cells.every((c) => c === 1)).toBe(true);
+    expect(out.hash).toMatch(/^[0-9a-f]{24}$/);
+  });
+
+  it('finish() refuses a result with nothing left to print', async () => {
+    const root = pattern(20, 20);
+    for (let i = 3; i < root.data.length; i += 4) root.data[i] = 5;
+    const session = await openSession(root);
+    await expect(session.finish([])).rejects.toThrow('Nothing left to print');
+  });
+});
