@@ -619,7 +619,7 @@ class PhotoEditor {
       stage: this.stage,
       requestPreview: (draft) => this.refresh(draft),
       current: () => this.base,
-      commit: (added, label) => this.commitFromTool(added, label),
+      commit: (added, label, reopen = true) => this.commitFromTool(added, label, reopen),
       halftone: this.halftone,
       upscale: this.upscale,
       plain: () =>
@@ -727,7 +727,7 @@ class PhotoEditor {
   }
 
   /** A tool's own button (Rotate, Flip): its pending step first, then the new steps. */
-  private commitFromTool(added: EditStep[], label: string): void {
+  private commitFromTool(added: EditStep[], label: string, reopen: boolean): void {
     const open = this.open;
     if (!open) return;
     const pending = open.index === null ? listOf(open.panel.apply()) : [];
@@ -735,7 +735,7 @@ class PhotoEditor {
     if (!this.valid(next)) return;
     this.closeTool();
     this.change(next, label);
-    this.openTool(open.tool, null);
+    if (reopen) this.openTool(open.tool, null);
   }
 
   // Leaving

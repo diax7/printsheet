@@ -38,8 +38,10 @@ export const PROJECT_MAGIC = 'PSHEET01';
  * Version 6 marks the clean-up steps, version 7 the brush, tapped area and specks, and version 8
  * the colour and shape tools and the upscale: an older copy
  * refuses a step tool it does not know, so it says the file is newer instead.
+ * Version 9 marks rounded corners on an Edges step: a version 8 copy reads Edges field by
+ * field, so it would open the file and print the corners square without a word.
  */
-export const PROJECT_VERSION = 8;
+export const PROJECT_VERSION = 9;
 
 /** The photo edit steps version 6 added; a version 5 build would refuse their tools. */
 const CLEAN_UP_TOOLS: ReadonlySet<string> = new Set([
@@ -74,10 +76,14 @@ export function formatVersion(sheet: Sheet, assets: ReadonlyMap<string, ImageAss
   return sheet.settings.layout === 'split' ? 2 : 1;
 }
 
-/** 8, 7 or 6 when one of the edits needs that version (see `formatVersion`), else 0. */
+/** 9, 8, 7 or 6 when one of the edits needs that version (see `formatVersion`), else 0. */
 function editVersion(edits: ReadonlyArray<ImageEdit | undefined>): number {
   const uses = (tools: ReadonlySet<string>): boolean =>
     edits.some((edit) => edit?.steps.some((s) => tools.has(s.tool)));
+  const rounds = edits.some((edit) =>
+    edit?.steps.some((s) => s.tool === 'edges' && (s.round ?? 0) > 0),
+  );
+  if (rounds) return 9;
   if (edits.some((edit) => edit?.upscale) || uses(COLOUR_SHAPE_TOOLS)) return 8;
   if (uses(BRUSH_TOOLS)) return 7;
   return uses(CLEAN_UP_TOOLS) ? 6 : 0;

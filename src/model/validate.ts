@@ -209,6 +209,9 @@ function stepId(v: unknown, at: string, seen: Set<string>): string {
   return v;
 }
 
+/** The largest corner radius: half of the longest side an edited image may have. */
+const MAX_ROUND = 8192;
+
 /** A whole number of pixels from `min` to `max`. */
 function px(v: unknown, what: string, min: number, max: number): number {
   const n = num(v, what, min, max);
@@ -306,6 +309,8 @@ const FIELD_STEPS = {
     tool: 'edges' as const,
     shrink: px(v['shrink'], `${at} shrink`, 0, 2) as 0 | 1 | 2,
     fringe: bool(v['fringe'], `${at} fringe`),
+    // Older files have no rounding; half the largest side a photo can have is the most.
+    ...(v['round'] === undefined ? {} : { round: px(v['round'], `${at} round`, 0, MAX_ROUND) }),
   }),
   knockout: (v: StepFields, at: string) => ({
     tool: 'knockout' as const,

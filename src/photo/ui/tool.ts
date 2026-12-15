@@ -22,8 +22,11 @@ export interface ToolContext {
   requestPreview(draft?: boolean): void;
   /** The newest preview of `before` (with no pending step), once one has been made. */
   current(): StepResult | null;
-  /** Adds steps to the recipe at once (each undoable), then reopens the tool on top of them. */
-  commit(steps: EditStep[], label: string): void;
+  /**
+   * Adds steps to the recipe at once (one undo), then reopens the tool on top of them, or
+   * leaves it closed when `reopen` is false (a one-tap result such as Circle).
+   */
+  commit(steps: EditStep[], label: string, reopen?: boolean): void;
   /** The design's halftone as the edit stands, or null for none. */
   readonly halftone: HalftoneSettings | null;
   /** The edit's upscale as it stands: 1 for none, 2 for Upscale 2x. */
