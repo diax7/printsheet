@@ -343,6 +343,20 @@ describe('project file with photo edits', () => {
     ['root', root],
   ]);
 
+  /** The edited test image with one Edges step, rounded by `round` (none when undefined). */
+  function roundedAssets(round: number | undefined): Map<string, ImageAsset> {
+    const step: EditStep = {
+      id: 'e1',
+      tool: 'edges',
+      shrink: 0,
+      fringe: false,
+      ...(round === undefined ? {} : { round }),
+    };
+    const map = new Map(withEdit);
+    map.set('a1', { ...edited, edit: { ...edited.edit!, steps: [step] } });
+    return map;
+  }
+
   it('a sheet with an edit writes version 4 and reads back the original and steps', async () => {
     const file = await serializeProject(sheet, withEdit);
     expect(await versionOf(file)).toBe(4);
@@ -418,6 +432,28 @@ describe('project file with photo edits', () => {
     const specks: EditStep = { id: 'k1', tool: 'specks', maxAlpha: 40, maxArea: 200 };
     specked.set('a1', { ...edited, edit: { ...edited.edit!, steps: [specks] } });
     expect(await versionOf(await serializeProject(sheet, specked))).toBe(7);
+  });
+
+  it('rounded corners write version 9 and read back; no rounding stays version 6', async () => {
+    const rounded = await serializeProject(sheet, roundedAssets(12));
+    expect(await versionOf(rounded)).toBe(9);
+    expect((await parseProject(rounded)).assets.get('a1')?.edit?.steps).toMatchObject([
+      { tool: 'edges', round: 12 },
+    ]);
+    expect(await versionOf(await serializeProject(sheet, roundedAssets(0)))).toBe(6);
+    const older = await serializeProject(sheet, roundedAssets(undefined));
+    expect(await versionOf(older)).toBe(6);
+    expect((await parseProject(older)).assets.get('a1')?.edit?.steps[0]).not.toHaveProperty(
+      'round',
+    );
+    for (const bad of [-1, 8193, 2.5, 'big']) {
+      const tampered = await withHeader(rounded, (h) => {
+        const list = h['assets'] as Array<Record<string, unknown>>;
+        const edit = list.find((a) => a['id'] === 'a1')?.['edit'] as Record<string, unknown>;
+        (edit['steps'] as Array<Record<string, unknown>>)[0]!['round'] = bad;
+      });
+      expect((await parseProject(tampered)).editsDropped).toBe(1);
+    }
   });
 
   it('a colour step writes version 8', async () => {

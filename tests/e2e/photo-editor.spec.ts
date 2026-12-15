@@ -414,6 +414,91 @@ for (const size of [
       expect(await showsOwnImages(page)).toEqual([false]);
     });
 
+    test('Edges rounds the corners in pixels; Done, reload and History keep it', async ({
+      page,
+    }) => {
+      await openApp(page);
+      await openEditor(page, 'opaque.png');
+      await page.locator('.pe-tool-btn[data-tool="edges"]').click();
+      const radius = page.locator('.pe-slider', { hasText: 'Round corners' }).locator('.pe-number');
+      await radius.fill('40');
+      await radius.press('Tab');
+      await shot(page, `${size.name}-edges-round`);
+      await page.locator('.pe-apply').click();
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      if (!after) throw new Error('no design');
+      expect((await edits(page))[after.assetId]?.steps).toMatchObject([
+        { tool: 'edges', shrink: 1, fringe: true, round: 40 },
+      ]);
+      // The corners are clear, the middle and the middle of each side solid.
+      expect(
+        await assetAlpha(page, after.assetId, [
+          [0, 0],
+          [0.999, 0],
+          [0, 0.999],
+          [0.999, 0.999],
+          [0.5, 0.5],
+          [0.5, 0.01],
+          [0.01, 0.5],
+        ]),
+      ).toEqual([0, 0, 0, 0, 255, 255, 255]);
+      expect(await showsOwnImages(page)).toEqual([true]);
+      await expect(page.locator('#save-status')).toHaveText('Saved in this browser');
+      await page.reload();
+      await expect(page.locator('#save-status')).toHaveText('Restored your last sheet');
+      const restored = (await designs(page))[0];
+      expect((await edits(page))[restored?.assetId ?? '']?.steps).toMatchObject([
+        { tool: 'edges', round: 40 },
+      ]);
+      await reopen(page);
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await page.locator('.pe-step-btn', { hasText: 'Edit' }).first().click();
+      await expect(radius).toHaveValue('40');
+      await expect(page.locator('.pe-tool-body button', { hasText: 'Circle' })).toHaveCount(0);
+    });
+
+    test('Circle crops the middle square and rounds it fully, in one undo', async ({ page }) => {
+      await openApp(page);
+      await openEditor(page, 'opaque.png');
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      const rows = await page.locator('.pe-step-pick').count();
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await page.locator('.pe-tool-btn[data-tool="edges"]').click();
+      // With the tool's defaults (shrink 1 px, fringe) the panel has a pending step of its
+      // own: Circle must not add it too.
+      await page.getByRole('button', { name: 'Circle', exact: true }).click();
+      // One tap is the whole result: no tool stays open to add its own step at Done.
+      await expect(page.locator('.pe-apply')).toBeHidden();
+      if (size.name === 'phone') await page.locator('.pe-history-toggle').click();
+      await expect(page.locator('.pe-step-pick')).toHaveCount(rows + 2);
+      await page.keyboard.press('Control+z');
+      await expect(page.locator('.pe-step-pick')).toHaveCount(rows);
+      await page.keyboard.press('Control+Shift+z');
+      await expect(page.locator('.pe-step-pick')).toHaveCount(rows + 2);
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      if (!after) throw new Error('no design');
+      // opaque.png is 400 x 300: the middle 300 px square, rounded by half its side.
+      expect((await edits(page))[after.assetId]?.steps).toMatchObject([
+        { tool: 'crop', rect: { x: 50, y: 0, w: 300, h: 300 } },
+        { tool: 'edges', shrink: 1, fringe: true, round: 150 },
+      ]);
+      expect((await edits(page))[after.assetId]?.steps).toHaveLength(2);
+      const asset = (await state(page)).assets.find((a) => a.id === after.assetId);
+      expect(asset?.widthPx).toBe(asset?.heightPx);
+      expect(
+        await assetAlpha(page, after.assetId, [
+          [0.05, 0.05],
+          [0.95, 0.95],
+          [0.5, 0.5],
+          [0.5, 0.02],
+        ]),
+      ).toEqual([0, 0, 255, 255]);
+    });
+
     test('reload mid-edit offers to continue at the same step', async ({ page }) => {
       await openApp(page);
       await openEditor(page);

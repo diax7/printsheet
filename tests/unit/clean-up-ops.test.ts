@@ -126,6 +126,103 @@ describe('edges', () => {
   });
 });
 
+const solid = (w: number, h: number): Rgba => image(w, h, () => [0, 90, 200, 255]);
+const alpha = (img: Rgba, x: number, y: number): number => pixel(img, x, y)[3] ?? -1;
+const round = (img: Rgba, radius: number, scale = 1): number =>
+  applyEdges(img, { shrink: 0, fringe: false, round: radius }, scale);
+
+describe('round corners', () => {
+  it('round 0 changes nothing', () => {
+    const img = solid(20, 20);
+    expect(round(img, 0)).toBe(0);
+    expect(inkedCount(img)).toBe(400);
+  });
+
+  it('clears each corner, keeps the middle and the straight edges, and softens the curve', () => {
+    const img = solid(40, 30);
+    expect(round(img, 10)).toBeGreaterThan(0);
+    for (const [x, y] of [
+      [0, 0],
+      [39, 0],
+      [0, 29],
+      [39, 29],
+    ] as const)
+      expect(alpha(img, x, y)).toBe(0);
+    expect(alpha(img, 20, 15)).toBe(255);
+    expect(alpha(img, 20, 0)).toBe(255);
+    expect(alpha(img, 0, 15)).toBe(255);
+    // Pixels the curve crosses are partly clear.
+    const corner = Array.from({ length: 100 }, (_, i) => alpha(img, i % 10, Math.floor(i / 10)));
+    expect(corner.filter((a) => a > 0 && a < 255).length).toBeGreaterThan(5);
+  });
+
+  it('is symmetric in all four corners', () => {
+    const img = solid(30, 20);
+    round(img, 7);
+    for (let y = 0; y < 20; y++)
+      for (let x = 0; x < 30; x++) {
+        expect(alpha(img, x, y)).toBe(alpha(img, 29 - x, y));
+        expect(alpha(img, x, y)).toBe(alpha(img, x, 19 - y));
+      }
+  });
+
+  it('a square at half its side is a circle', () => {
+    const img = solid(40, 40);
+    round(img, 20);
+    // The circle touches the middle of each side: those pixels are nearly solid, the next solid.
+    expect(alpha(img, 20, 20)).toBe(255);
+    expect(alpha(img, 20, 0)).toBeGreaterThan(240);
+    expect(alpha(img, 20, 1)).toBe(255);
+    expect(alpha(img, 1, 20)).toBe(255);
+    expect(alpha(img, 4, 4)).toBe(0);
+    // The ink left, edge pixels counted by their share, is pi r^2.
+    let ink = 0;
+    for (let k = 3; k < img.data.length; k += 4) ink += (img.data[k] as number) / 255;
+    expect(Math.abs(ink - Math.PI * 400)).toBeLessThan(3);
+  });
+
+  it('a radius past half the shorter side is a pill', () => {
+    const img = solid(60, 20);
+    const pill = solid(60, 20);
+    round(img, 500);
+    round(pill, 10);
+    expect(img.data).toEqual(pill.data);
+    expect(alpha(img, 30, 0)).toBe(255);
+    expect(alpha(img, 0, 10)).toBeGreaterThan(240);
+    expect(alpha(img, 1, 10)).toBe(255);
+    expect(alpha(img, 1, 1)).toBe(0);
+  });
+
+  it('on a preview at scale 0.5 the radius halves', () => {
+    const preview = solid(20, 20);
+    const full = solid(20, 20);
+    round(preview, 12, 0.5);
+    round(full, 6);
+    expect(preview.data).toEqual(full.data);
+  });
+
+  it('with a shrink, rounds inside the shrunk box: no flat spot where the curve meets it', () => {
+    // An opaque square, shrunk 1 px and fully rounded, is the 38 px circle one pixel in.
+    const shrunk = solid(40, 40);
+    applyEdges(shrunk, { shrink: 1, fringe: false, round: 20 });
+    const inner = solid(38, 38);
+    round(inner, 19);
+    for (let y = 0; y < 40; y++)
+      for (let x = 0; x < 40; x++) {
+        const inside = x > 0 && y > 0 && x < 39 && y < 39;
+        expect(alpha(shrunk, x, y)).toBe(inside ? alpha(inner, x - 1, y - 1) : 0);
+      }
+  });
+
+  it('only lowers alpha, so a clear pixel stays clear and colours are untouched', () => {
+    const img = image(20, 20, (x) => (x < 10 ? [0, 0, 0, 0] : [9, 8, 7, 255]));
+    round(img, 8);
+    expect(pixel(img, 0, 0)).toEqual([0, 0, 0, 0]);
+    expect(pixel(img, 19, 10)).toEqual([9, 8, 7, 255]);
+    expect(pixel(img, 19, 0).slice(0, 3)).toEqual([9, 8, 7]);
+  });
+});
+
 describe('transparency fixer', () => {
   it('counts the soft pixels and the inked ones', () => {
     expect(softCount(soft())).toEqual({ soft: 2, wide: 0, inked: 3 });
