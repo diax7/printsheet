@@ -4,6 +4,7 @@
  * and nothing touches the sheet until Done, which is one step of the sheet's undo.
  */
 import { byId, confirmDialog, dismissActionToasts, el, toast } from '@/editor/dom';
+import { loadPreview } from '@/image/previews';
 import { setHalftone } from '@/model/ops';
 import type { Design, ImageAsset, Sheet } from '@/model/types';
 import { openSession, type EditorWorker } from '@/photo/client';
@@ -820,6 +821,8 @@ class PhotoEditor {
       finished,
       ...(upscale === 2 ? { upscale: 2 as const } : {}),
     });
+    // As for added images, the preview is ready before the commit, or the old picture stays.
+    await previewFirst(out.asset, this.root);
     if (out.asset) this.store.addAssets([out.asset]);
     if (out.asset && out.mask) this.store.addMasks(new Map([[out.asset.id, out.mask]]));
     return out.sheet;
@@ -870,6 +873,19 @@ export async function openPhotoEditor(deps: PhotoEditorDeps): Promise<void> {
     editor.destroy();
     toast(messageOf(error), 'error');
   }
+}
+
+/**
+ * Loads the preview of the image designs move onto (the edited one, or the root original for an
+ * emptied recipe) before the commit: the sheet and the design
+ * list only draw previews that are ready. One that fails never blocks the edit: the sheet then
+ * shows its placeholder and says so.
+ */
+async function previewFirst(edited: ImageAsset | null, root: ImageAsset): Promise<void> {
+  const asset = edited ?? root;
+  await loadPreview(asset).catch((error: unknown) => {
+    console.warn(`The preview of "${asset.name}" could not be made.`, error);
+  });
 }
 
 /**

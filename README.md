@@ -50,6 +50,17 @@ them).
   - designs closer than your cutting gap (5 mm by default), measured the way you chose: between
     real shapes or between rectangles;
   - designs past a fixed length.
+- **A check before export.** Export lists what would print badly. Soft glows and shadows that
+  print as haze (Halftone…), dots too small to hold on film (use a larger minimum dot) and
+  halftone below 300 DPI each come with a fix; blurry designs and designs too close together are
+  listed.
+- **Photo Editor.** **Edit photo** on any image opens it in a screen of its own; **Done** puts the
+  result back on the sheet in one undo, at the same place and print size. History lists every
+  step; Halftone and Upscale stay settings you can change or remove later. The tools: Background
+  (remove a colour, from the edges or everywhere), Knockout, Edges, Erase and restore, Crop,
+  Recolour, Adjust, Filters, Transparency, Outline (a sticker border in mm), Halftone, Fix for
+  print, and Upscale 2x. Press `\` to compare with the original. **Print size** in the zoom menu
+  shows the design at its real size once you match a bank card on screen.
 - **Workspace background:** transparent checkerboard, white, black or any colour, so you can judge
   your designs on the shirt colour. This is for viewing only; exports are always transparent.
 - **Undo and redo**, automatic saving in your browser, and project files (`.printsheet`) to keep a
@@ -113,6 +124,17 @@ can be up to 5 m long (the PDF limit); for a longer job, choose **Split into she
 | Ctrl+0 | Fit the sheet width |
 | Ctrl+S | Save a project file |
 | Escape | Leave a text field, or clear the selection |
+
+In the Photo Editor:
+
+| Keys | Action |
+| --- | --- |
+| B, K, E, X, C, R, A, G, T, O, H, F, U | Open a tool (each tool's tooltip shows its letter) |
+| Enter / Escape | Apply / cancel the open tool |
+| `\` | Show or hide the original |
+| Ctrl+0 / Ctrl+1 / Ctrl+2 | Fit / 100% / print size |
+| Ctrl+Z / Ctrl+Shift+Z | Undo / redo |
+| Ctrl+Enter | Done |
 
 ## Use it offline
 

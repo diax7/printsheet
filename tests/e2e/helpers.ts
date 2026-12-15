@@ -188,3 +188,18 @@ export async function clickDesign(page: Page, d: Design): Promise<void> {
   );
   await page.mouse.click(point.x, point.y);
 }
+
+/** Whether every design on the sheet shows its own current image, not an older picture. */
+export async function showsOwnImages(page: Page): Promise<boolean[]> {
+  return page.evaluate(() => {
+    const app = (
+      window as unknown as {
+        __printsheet: {
+          state(): { sheet: { designs: Array<{ id: string }> } };
+          showsOwnImage(id: string): boolean;
+        };
+      }
+    ).__printsheet;
+    return app.state().sheet.designs.map((d) => app.showsOwnImage(d.id));
+  });
+}

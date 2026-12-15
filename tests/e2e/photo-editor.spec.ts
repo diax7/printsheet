@@ -11,6 +11,7 @@ import {
   designs,
   openApp,
   selectInList,
+  showsOwnImages,
   state,
   typeField,
 } from './helpers';
@@ -375,6 +376,42 @@ for (const size of [
       expect(Math.abs(ch - 0.5)).toBeLessThan(1 / h + 1e-9);
       expect(after.xMm - after.widthMm / 2).toBeCloseTo(before.xMm - before.widthMm / 2, 6);
       expect(after.yMm - after.heightMm / 2).toBeCloseTo(before.yMm - before.heightMm / 2, 6);
+      // The sheet and the list show the cropped picture at once, not the old one until a reload.
+      expect(await showsOwnImages(page)).toEqual([true]);
+      await expect(page.locator('#design-list img.thumb')).toHaveCount(1);
+    });
+
+    test('a preview that cannot be made never blocks Done: the sheet marks the design', async ({
+      page,
+    }) => {
+      // From the moment the flag is set, the browser refuses to draw any image (as an iPhone
+      // can for a very large one).
+      await page.addInitScript(() => {
+        const real = window.createImageBitmap.bind(window);
+        (window as unknown as { createImageBitmap: unknown }).createImageBitmap = (
+          ...args: Parameters<typeof createImageBitmap>
+        ) =>
+          (window as unknown as { failBitmaps?: boolean }).failBitmaps
+            ? Promise.reject(new Error('no memory'))
+            : real(...args);
+      });
+      await openApp(page);
+      await openEditor(page);
+      const before = (await designs(page))[0];
+      if (!before) throw new Error('no design');
+      await page.keyboard.press('o');
+      await page.locator('.pe-apply').click();
+      await page.evaluate(() => {
+        (window as unknown as { failBitmaps: boolean }).failBitmaps = true;
+      });
+      await page.locator('.pe-done').click();
+      await expect(page.locator('.pe')).toHaveCount(0);
+      const after = (await designs(page))[0];
+      expect(after?.assetId).not.toBe(before.assetId);
+      await expect(
+        page.locator('.toast', { hasText: 'could not be shown on screen. It is marked in red' }),
+      ).toBeVisible();
+      expect(await showsOwnImages(page)).toEqual([false]);
     });
 
     test('reload mid-edit offers to continue at the same step', async ({ page }) => {

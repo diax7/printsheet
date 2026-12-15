@@ -6,6 +6,7 @@
  * image that fails is left too, and the others still go through. All the changes go on the
  * sheet as one undo step.
  */
+import { loadPreview } from '@/image/previews';
 import type { ShapeMask } from '@/model/mask';
 import type { ImageAsset } from '@/model/types';
 import { openSession } from '@/photo/client';
@@ -73,6 +74,12 @@ async function removeOne(root: ImageAsset): Promise<Made | null> {
   try {
     const made = await editedImage({ root, steps, finished: await session.finish(steps) });
     if (!made) throw new Error('Nothing was made.');
+    // The sheet only draws previews that are ready: load it before the commit, or the designs
+    // keep showing the picture with its background until a reload. One that fails never undoes
+    // the removal: the sheet then shows its placeholder and says so.
+    await loadPreview(made.asset).catch((error: unknown) => {
+      console.warn(`The preview of "${root.name}" could not be made.`, error);
+    });
     return { root, ...made };
   } finally {
     session.close();

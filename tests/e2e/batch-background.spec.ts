@@ -3,7 +3,7 @@
  * one undo step, each as a Background step on its own edit; photos are named and left alone.
  */
 import { expect, test, type Page } from '@playwright/test';
-import { addImages, collectErrors, designs, openApp } from './helpers';
+import { addImages, collectErrors, designs, openApp, showsOwnImages } from './helpers';
 import type { ImageAsset } from '@/model/types';
 import type { AppState } from '@/store/store';
 
@@ -45,6 +45,9 @@ for (const size of [
         { tool: 'background', colour: '#ffffff', mode: 'edges', tolerance: 20, soft: true },
       ]);
       expect(edits['photo']).toBeNull();
+      // The sheet and the list show the logo without its background at once, not after a reload.
+      expect(await showsOwnImages(page)).toEqual([true, true]);
+      await expect(page.locator('#design-list img.thumb')).toHaveCount(2);
       // One undo puts the logo back on its original.
       await page.keyboard.press('Control+z');
       expect((await designs(page)).map((d) => d.assetId)).toEqual(before.map((d) => d.assetId));
