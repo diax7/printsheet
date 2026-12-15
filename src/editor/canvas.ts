@@ -93,6 +93,8 @@ export interface CanvasView {
   onRender(fn: () => void): void;
   /** The halftone render a design shows, with its size in pixels, or null (for tests). */
   shownDots(id: string): { key: string; width: number; height: number } | null;
+  /** Whether a design shows its own image's preview (or its halftone dots), for tests. */
+  showsOwnImage(id: string): boolean;
   /** Called when a drag, scale or rotate starts (true) and when the mouse is let go (false). */
   onGesture(fn: (active: boolean) => void): void;
 }
@@ -177,6 +179,11 @@ export function mountCanvas(
 
   const objects = new Map<string, DesignObject>();
   const failedPreviews = new Set<string>();
+  /** Previews being loaded: each is asked for once, however often the sheet draws meanwhile. */
+  const loadingPreviews = new Set<string>();
+  /** One placeholder for every design whose preview failed. */
+  let failedImage: HTMLCanvasElement | null = null;
+  const failed = (): HTMLCanvasElement => (failedImage ??= placeholder());
   let zoom = 1;
   let syncing = false;
   let guides: Guide[] = [];
@@ -266,13 +273,18 @@ export function mountCanvas(
     obj.setCoords();
   }
 
+  /** A design's picture without dots: its preview, the placeholder when that failed, or none yet. */
+  function plainImage(assetId: string): HTMLCanvasElement | undefined {
+    return failedPreviews.has(assetId) ? failed() : readyPreview(assetId)?.canvas;
+  }
+
   /**
    * Shows a halftoned design's dots once its render is ready (until then it keeps what it shows),
    * and its plain preview again when the halftone is taken off.
    */
   function showDots(obj: DesignObject, d: Design): void {
     const asset = store.get().assets.get(d.assetId);
-    let want = readyPreview(d.assetId)?.canvas;
+    let want = plainImage(d.assetId);
     let key: string | undefined;
     if (d.halftone && asset) {
       const render = dots.get(d, asset, scale() * (window.devicePixelRatio || 1));
@@ -350,6 +362,25 @@ export function mountCanvas(
     }
   }
 
+  /**
+   * Loads a design's preview, then draws again. One whose preview fails is marked, so its design
+   * shows the placeholder rather than nothing or the picture it had before.
+   */
+  function requestPreview(assetId: string): void {
+    const asset = store.get().assets.get(assetId);
+    if (!asset || loadingPreviews.has(assetId)) return;
+    loadingPreviews.add(assetId);
+    loadPreview(asset)
+      .catch(() => {
+        failedPreviews.add(assetId);
+        onPreviewError(asset.name);
+      })
+      .finally(() => {
+        loadingPreviews.delete(assetId);
+        sync();
+      });
+  }
+
   function sync(): void {
     const { sheet, selection } = store.get();
     syncing = true;
@@ -364,28 +395,16 @@ export function mountCanvas(
           objects.delete(id);
         }
       }
-      const assets = store.get().assets;
       sheet.designs.forEach((d, index) => {
         let obj = objects.get(d.id);
+        const preview = readyPreview(d.assetId);
+        const waiting = !preview && !failedPreviews.has(d.assetId);
+        if (waiting) requestPreview(d.assetId);
         if (!obj) {
-          const preview = readyPreview(d.assetId);
-          if (!preview && !failedPreviews.has(d.assetId)) {
-            const asset = assets.get(d.assetId);
-            if (asset) {
-              loadPreview(asset).then(
-                () => sync(),
-                () => {
-                  failedPreviews.add(d.assetId);
-                  onPreviewError(asset.name);
-                  sync();
-                },
-              );
-            }
-            return;
-          }
+          if (waiting) return;
           // A design whose preview failed still prints, so it must still be visible: draw a
           // marked placeholder of the right size instead of leaving it off the screen.
-          obj = createObject(d, preview ? preview.canvas : placeholder());
+          obj = createObject(d, preview ? preview.canvas : failed());
           objects.set(d.id, obj);
           canvas.add(obj);
         }
@@ -767,6 +786,12 @@ export function mountCanvas(
       const element = obj?.getElement() as HTMLCanvasElement | undefined;
       if (!obj?.dotsKey || !element) return null;
       return { key: obj.dotsKey, width: element.width, height: element.height };
+    },
+    showsOwnImage: (id) => {
+      const obj = objects.get(id);
+      const d = store.get().sheet.designs.find((x) => x.id === id);
+      if (!obj || !d) return false;
+      return obj.dotsKey !== undefined || obj.getElement() === readyPreview(d.assetId)?.canvas;
     },
     onGesture: (fn) => gestureListeners.push(fn),
   };

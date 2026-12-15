@@ -1500,6 +1500,21 @@ limit is set from it in its own small PR.
 - **Watch:** edited images kept by undo history add full-size PNGs to IndexedDB. Measure this
   after Phase 3.
 
+**Measured 2026-12-15, after Phase 6:**
+
+- **Bundle:** `dist/index.html` before Phase 1 (`1c3e10c`) 3,714,845 bytes (1,275,739 gzip);
+  now 3,898,329 bytes (1,331,198 gzip). That is +183 KB raw, **over the +150 KB target** by
+  about 33 KB, and +55 KB gzip. No new dependency. Kept as is by Claude while the owner was
+  away, for him to confirm: the page is served compressed. Only the start and the end were
+  measured, not each phase.
+- **IndexedDB:** a 3000 px PNG (1.33 MB stored) grew by about 490 KB per Done with an outline,
+  to 3.30 MB after four, because undo keeps every version. A reload and one change pruned it to
+  1.82 MB (the original and the latest). Growth is bounded by the session's undo history (200
+  steps, `History`'s default). The probe image is flat and compresses well, so a real photo
+  grows far faster per Done: a 25 MP photo edited many times in one session can hold hundreds
+  of MB until the next reload. Not changed now: capping edited versions in undo is a product
+  choice for the owner.
+
 ## Revisions after the CTO plan review (v1 scored 84)
 
 | # | Finding | Change |
