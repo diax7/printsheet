@@ -21,11 +21,11 @@ function editKey(edit: ImageEdit): string {
 async function withContentId(
   asset: ImageAsset,
   ids: ReadonlyMap<string, string>,
-  sources: ReadonlyMap<string, string>,
+  sourceHash: (source: Blob) => Promise<string>,
 ): Promise<ImageAsset> {
   const { vector, edit } = asset;
   if (vector) {
-    const sourceId = sources.get(vector.sourceId) ?? vector.sourceId;
+    const sourceId = await sourceHash(vector.blob);
     return { ...asset, id: `vec-${sourceId}-p${vector.page}`, vector: { ...vector, sourceId } };
   }
   if (edit) {
@@ -45,18 +45,22 @@ export async function withContentIds(
   sheet: Sheet,
   assets: ReadonlyMap<string, ImageAsset>,
 ): Promise<{ sheet: Sheet; assets: Map<string, ImageAsset> }> {
-  const sources = new Map<string, string>();
-  for (const a of assets.values()) {
-    if (a.vector && !sources.has(a.vector.sourceId)) {
-      sources.set(a.vector.sourceId, await sha256(a.vector.blob));
-    }
-  }
+  // Each page hashes its own source file; the cache is keyed by the file, never by the source id
+  // the page claims, so two pages claiming one source but holding different files part ways.
+  const hashes = new Map<Blob, Promise<string>>();
+  const sourceHash = (source: Blob): Promise<string> => {
+    const known = hashes.get(source);
+    if (known) return known;
+    const hash = sha256(source);
+    hashes.set(source, hash);
+    return hash;
+  };
   // Originals first: an edit's id hashes its original's id, which may move.
   const ordered = [...assets.values()].toSorted((a, b) => Number(!!a.edit) - Number(!!b.edit));
   const ids = new Map<string, string>();
   const out = new Map<string, ImageAsset>();
   for (const asset of ordered) {
-    const next = await withContentId(asset, ids, sources);
+    const next = await withContentId(asset, ids, sourceHash);
     ids.set(asset.id, next.id);
     out.set(next.id, next);
   }

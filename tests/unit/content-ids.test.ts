@@ -85,6 +85,30 @@ describe('image ids from outside are worked out from their content', () => {
     for (const a of out.assets.values()) expect(a.vector?.sourceId).toBe(hash);
   });
 
+  it('pages claiming one source but holding different files get their own hashes', async () => {
+    const page = (id: string, text: string): ImageAsset =>
+      image(id, id, {
+        vector: {
+          type: 'pdf',
+          sourceId: 'same',
+          blob: new Blob([text], { type: 'application/pdf' }),
+          page: 1,
+          crop: { x: 0, y: 0, w: 1, h: 1 },
+          sizeMm: { w: 10, h: 10 },
+        },
+      });
+    const out = await withContentIds(
+      sheetOf(design('a', 'v1'), design('b', 'v2')),
+      new Map([
+        ['v1', page('v1', '%PDF-1.7 real')],
+        ['v2', page('v2', '%PDF-1.7 forged')],
+      ]),
+    );
+    const real = await sha256(new Blob(['%PDF-1.7 real']));
+    const forged = await sha256(new Blob(['%PDF-1.7 forged']));
+    expect(out.sheet.designs.map((d) => d.assetId)).toEqual([`vec-${real}-p1`, `vec-${forged}-p1`]);
+  });
+
   it('an edited image points at its original by the new id, hashed as the Photo Editor does', async () => {
     const steps: EditStep[] = [{ id: 's1', tool: 'crop', rect: { x: 0, y: 0, w: 5, h: 5 } }];
     const trim = { x: 0, y: 0, w: 5, h: 5 };
