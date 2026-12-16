@@ -29,6 +29,19 @@ const design = (id: string, assetId: string): Design => ({
 });
 const sheetOf = (...designs: Design[]): Sheet => ({ designs, settings: { ...DEFAULT_SETTINGS } });
 
+/** A vector page that claims the source id `same`, whatever file it holds. */
+const claimingPage = (id: string, text: string): ImageAsset =>
+  image(id, id, {
+    vector: {
+      type: 'pdf',
+      sourceId: 'same',
+      blob: new Blob([text], { type: 'application/pdf' }),
+      page: 1,
+      crop: { x: 0, y: 0, w: 1, h: 1 },
+      sizeMm: { w: 10, h: 10 },
+    },
+  });
+
 describe('image ids from outside are worked out from their content', () => {
   it('an image gets the id of its own bytes, and its design follows', async () => {
     const out = await withContentIds(
@@ -86,22 +99,11 @@ describe('image ids from outside are worked out from their content', () => {
   });
 
   it('pages claiming one source but holding different files get their own hashes', async () => {
-    const page = (id: string, text: string): ImageAsset =>
-      image(id, id, {
-        vector: {
-          type: 'pdf',
-          sourceId: 'same',
-          blob: new Blob([text], { type: 'application/pdf' }),
-          page: 1,
-          crop: { x: 0, y: 0, w: 1, h: 1 },
-          sizeMm: { w: 10, h: 10 },
-        },
-      });
     const out = await withContentIds(
       sheetOf(design('a', 'v1'), design('b', 'v2')),
       new Map([
-        ['v1', page('v1', '%PDF-1.7 real')],
-        ['v2', page('v2', '%PDF-1.7 forged')],
+        ['v1', claimingPage('v1', '%PDF-1.7 real')],
+        ['v2', claimingPage('v2', '%PDF-1.7 forged')],
       ]),
     );
     const real = await sha256(new Blob(['%PDF-1.7 real']));
