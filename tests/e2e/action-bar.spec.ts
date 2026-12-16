@@ -340,7 +340,7 @@ test('Align menu: Distribute spaces three designs evenly', async ({ page }) => {
   );
 });
 
-test('right-click on a design selects it and opens More; elsewhere the browser keeps it', async ({
+test('right-click on a design selects it and opens More; on the empty sheet it offers Paste', async ({
   page,
 }) => {
   await addImages(page, ['f-shape.png', 'bordered.png']);
@@ -365,7 +365,9 @@ test('right-click on a design selects it and opens More; elsewhere the browser k
 
   const empty = await toClient(page, 400, 200);
   await page.mouse.click(empty.x, empty.y, { button: 'right' });
-  expect(await prevented()).toBe(false);
+  expect(await prevented()).toBe(true);
+  await expect(page.getByRole('menu').getByRole('menuitem')).toHaveText(['Paste']);
+  await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
 });
 
@@ -388,9 +390,9 @@ test('keyboard: Alt+F10 and Tab reach the bar, arrows move along it, Escape come
   await expect(bar(page).locator('[tabindex="0"]')).toHaveCount(1);
 
   await page.keyboard.press('Enter');
-  await expect(menuItem(page, 'Flip vertically')).toBeFocused();
+  await expect(menuItem(page, 'Copy')).toBeFocused();
   await page.keyboard.press('ArrowDown');
-  await expect(menuItem(page, 'Bring forward')).toBeFocused();
+  await expect(menuItem(page, 'Flip vertically')).toBeFocused();
   await page.keyboard.press('Escape');
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(barButton(page, 'More')).toBeFocused();
@@ -522,11 +524,12 @@ test('"?" opens the shortcuts list, but not while typing', async ({ page }) => {
 test.describe('at 1000 px wide', () => {
   test.use({ viewport: { width: 1000, height: 800 } });
 
-  test('New, Open and Save move into a File menu instead of disappearing', async ({ page }) => {
-    await expect(page.locator('#new-sheet')).toBeHidden();
+  test('Open and Save move into a File menu instead of disappearing', async ({ page }) => {
+    await expect(page.locator('#sheet-switcher')).toBeVisible();
+    await expect(page.locator('#open-project')).toBeHidden();
     await page.click('#file-menu');
     await expect(page.locator('#file-menu')).toHaveAttribute('aria-expanded', 'true');
-    for (const id of ['#new-sheet', '#open-project', '#recent-sheets', '#save-project'])
+    for (const id of ['#open-project', '#save-project'])
       await expect(page.locator(id)).toBeVisible();
     await page.keyboard.press('Escape');
     await expect(page.locator('#save-project')).toBeHidden();
@@ -554,7 +557,8 @@ test('at 1440 px the file buttons sit in the bar and the film length is in sight
   page,
 }) => {
   await expect(page.locator('#file-menu')).toBeHidden();
-  await expect(page.locator('#new-sheet')).toBeVisible();
+  await expect(page.locator('#sheet-switcher')).toBeVisible();
+  await expect(page.locator('#save-project')).toBeVisible();
   await addImages(page, ['f-shape.png']);
   await expect(page.locator('#top-film-meters')).toHaveText(
     (await page.locator('#film-meters').textContent()) ?? '',
@@ -562,7 +566,7 @@ test('at 1440 px the file buttons sit in the bar and the film length is in sight
 });
 
 test('every top-bar control stays in reach from 821 to 1440 px wide', async ({ page }) => {
-  for (const width of [1440, 1341, 1340, 1261, 1260, 1101, 1100, 1000, 900, 821]) {
+  for (const width of [1440, 1341, 1340, 1261, 1260, 1101, 1100, 1071, 1070, 1000, 921, 920, 821]) {
     await page.setViewportSize({ width, height: 800 });
     const clipped = await page
       .locator('.topbar .toolbar')

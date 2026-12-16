@@ -5,7 +5,9 @@
 import { byId, el, isTyping } from '@/editor/dom';
 
 const SHORTCUTS: ReadonlyArray<[string, string]> = [
-  ['Ctrl+V', 'Paste an image'],
+  ['Ctrl+C', 'Copy'],
+  ['Ctrl+X', 'Cut'],
+  ['Ctrl+V', 'Paste designs or an image'],
   ['Ctrl+A', 'Select all'],
   ['Ctrl+D', 'Duplicate'],
   ['Alt+drag', 'Duplicate: the copy stays, the design moves'],

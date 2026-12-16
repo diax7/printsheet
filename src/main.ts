@@ -5,12 +5,14 @@
 // oxlint-disable-next-line import/no-unassigned-import -- the stylesheet is imported for its side effect.
 import '@/styles.css';
 import { moveOntoSheets } from '@/model/arrange';
-import { footprint, initialSize, unionFootprint } from '@/model/geometry';
-import { addDesigns, roomForDesigns, updateDesigns } from '@/model/ops';
+import { unionFootprint } from '@/model/geometry';
+import { roomForDesigns, updateDesigns } from '@/model/ops';
+import { placeNewDesigns } from '@/model/place';
+import { isDesignClip } from '@/store/clipboard';
+import { withContentIds } from '@/store/content-ids';
 import {
   DEFAULT_SETTINGS,
   MAX_DESIGNS,
-  type Design,
   type ImageAsset,
   type Sheet,
   type Spacing,
@@ -21,7 +23,7 @@ import { mountPanel } from '@/editor/panel';
 import { mountInspector } from '@/editor/inspector';
 import { deleteUnlocked, duplicateSelected, newId } from '@/editor/actions';
 import { openExportDialog } from '@/editor/export-dialog';
-import { byId, confirmDialog, el, hydrateIcons, isTyping, toast } from '@/editor/dom';
+import { byId, confirmDialog, el, hydrateIcons, isTyping, modalOpen, toast } from '@/editor/dom';
 import { importFiles, type ImportResult } from '@/image/import';
 import { pickItems } from '@/editor/pick-dialog';
 import { createMaskLoader } from '@/image/masks';
@@ -41,10 +43,15 @@ import { sheetThumb } from '@/image/sheet-thumb';
 import { parseProject, serializeProject, PROJECT_EXTENSION } from '@/store/project-file';
 import { download } from '@/export/client';
 import { safeFileName } from '@/editor/export-dialog';
-import { Packer } from '@/model/packer';
-import { bandsFor, fallbackTop } from '@/model/pages';
 import { mountLayoutControls } from '@/editor/layout-controls';
 import { mountActionBar } from '@/editor/action-bar';
+import { mountSheetSwitcher } from '@/editor/sheet-switcher';
+import {
+  copySelection,
+  pasteDesigns,
+  pasteFromClipboard,
+  type ClipboardDeps,
+} from '@/editor/clipboard-actions';
 import { removeBackgrounds, type BatchResult } from '@/photo/batch-background';
 import { canEditPhoto, offerPhotoSession, openPhotoEditor } from '@/photo/ui/screen';
 import { mountSpacePan } from '@/editor/space-pan';
@@ -120,8 +127,23 @@ const inspector = mountInspector(
   },
   { get: getPrefs, set: setPrefs },
 );
+const clipboardDeps: ClipboardDeps = {
+  store,
+  newId,
+  ready: () => started,
+  busy: (text) => {
+    busy.hidden = text === null;
+    busy.textContent = text ?? '';
+  },
+  allowRotate: () => prefs.allowRotate,
+  addFiles: (files) => addFiles(files),
+  droppedMessage,
+  editsDroppedMessage,
+};
 const selectionDeps = {
   store,
+  copy: () => void copySelection(clipboardDeps, false),
+  paste: () => void pasteFromClipboard(clipboardDeps),
   view: canvasView,
   overlay: byId('stage-overlay'),
   scroller: byId('scroller'),
@@ -193,43 +215,6 @@ store.subscribe((state, previous) => {
 
 /* ---------- Adding images ---------- */
 
-/** Place new designs in free space below or beside what is already there. */
-function placeNewDesigns(sheet: Sheet, assets: ImageAsset[]): { sheet: Sheet; ids: string[] } {
-  const { sheetWidthMm, gapMm } = sheet.settings;
-  const packer = new Packer(
-    sheetWidthMm,
-    gapMm,
-    sheet.designs.map(footprint),
-    bandsFor(sheet.settings),
-  );
-  const added: Design[] = [];
-  for (const asset of assets) {
-    const size = initialSize(asset, sheetWidthMm);
-    const spot = packer.find(size.widthMm, size.heightMm) ?? {
-      minX: 0,
-      minY: fallbackTop({ ...sheet, designs: [...sheet.designs, ...added] }),
-      maxX: size.widthMm,
-      maxY: 0,
-    };
-    const design: Design = {
-      id: newId(),
-      assetId: asset.id,
-      name: asset.name,
-      xMm: spot.minX + size.widthMm / 2,
-      yMm: spot.minY + size.heightMm / 2,
-      widthMm: size.widthMm,
-      heightMm: size.heightMm,
-      angleDeg: 0,
-      flipX: false,
-      flipY: false,
-      locked: false,
-    };
-    added.push(design);
-    packer.add(footprint(design));
-  }
-  return { sheet: addDesigns(sheet, added), ids: added.map((d) => d.id) };
-}
-
 /** Previews for the images; images whose preview cannot be made are left out with a message. */
 async function withPreviews(assets: ImageAsset[]): Promise<ImageAsset[]> {
   const results = await Promise.allSettled(assets.map((a) => loadPreview(a)));
@@ -294,7 +279,7 @@ async function addFiles(files: ReadonlyArray<{ blob: Blob; name: string }>): Pro
     if (usable.length === 0) return;
     store.addAssets(usable);
     store.addMasks(new Map([...masks].filter(([id]) => usable.some((a) => a.id === id))));
-    const { sheet, ids } = placeNewDesigns(store.get().sheet, usable);
+    const { sheet, ids } = placeNewDesigns(store.get().sheet, usable, newId);
     store.commit(sheet, { selection: ids });
     toastVectorWarnings(warnings);
     // Vector designs stay vector: the Photo Editor does not open them, so neither does this.
@@ -419,7 +404,16 @@ window.addEventListener('dragover', (event) => event.preventDefault());
 window.addEventListener('drop', (event) => event.preventDefault());
 
 document.addEventListener('paste', (event) => {
-  if (isTyping()) return;
+  const text = event.clipboardData?.getData('text/plain') ?? '';
+  // Nothing lands on the sheet behind a dialog (the Photo Editor is one).
+  const onSheet = !isTyping() && !modalOpen();
+  if (isDesignClip(text)) {
+    // Into a field, designs would be megabytes of text.
+    event.preventDefault();
+    if (onSheet) void pasteDesigns(clipboardDeps, text);
+    return;
+  }
+  if (!onSheet) return;
   const images = [...(event.clipboardData?.items ?? [])]
     .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
     .map((item, i) => {
@@ -479,7 +473,10 @@ byId('export').addEventListener('click', () =>
 async function openProject(file: Blob): Promise<void> {
   await started;
   try {
-    const { sheet, assets, dropped, editsDropped } = await parseProject(file);
+    const parsed = await parseProject(file);
+    const { dropped, editsDropped } = parsed;
+    // A file's image ids are not trusted: each is worked out again from its image.
+    const { sheet, assets } = await withContentIds(parsed.sheet, parsed.assets);
     if (
       store.get().sheet.designs.length &&
       !(await confirmDialog(
@@ -551,9 +548,24 @@ const recentDeps: RecentDeps = {
   open: (id, copy) => openRecentSheet(id, copy),
   changed: () => void refreshRecentStart(),
 };
+/** Redraws what lists the kept sheets: the switcher and the empty sheet's latest three. */
 function refreshRecentStart(): Promise<void> {
+  void switcher.refresh();
   return renderRecentStart(recentDeps);
 }
+
+const switcher = mountSheetSwitcher({
+  store,
+  recent,
+  currentId: () => openLink.id,
+  open: (id) => openRecentSheet(id, false),
+  newSheet: () => startNewSheet(true),
+  keepCurrent: () => fileCurrent(),
+  allSheets: () => void openRecentDialog(recentDeps),
+  changed: () => void refreshRecentStart(),
+});
+// The name of a sheet still on its default follows its designs.
+store.subscribe(() => switcher.render());
 
 function fileError(error: unknown): string {
   const quota = error instanceof DOMException && error.name === 'QuotaExceededError';
@@ -665,9 +677,6 @@ async function startNewSheet(keep: boolean): Promise<void> {
   }
   void refreshRecentStart();
 }
-
-byId('new-sheet').addEventListener('click', () => void startNewSheet(true));
-byId('recent-sheets').addEventListener('click', () => void openRecentDialog(recentDeps));
 
 /* ---------- Presets ---------- */
 
@@ -825,6 +834,11 @@ function nudge(key: string, shift: boolean): void {
   if (patches.size) store.commit(updateDesigns(sheet, patches), { mergeKey: 'nudge' });
 }
 
+/** Ctrl+C and Ctrl+X copy designs when some are selected and no text on the page is. */
+function copiesDesigns(): boolean {
+  return store.get().selection.length > 0 && !modalOpen() && !window.getSelection()?.toString();
+}
+
 /** Shortcuts with Ctrl (or Cmd), by key. */
 const CTRL_SHORTCUTS: Record<string, (shift: boolean) => void> = {
   z: (shift) => (shift ? store.redo() : store.undo()),
@@ -850,6 +864,9 @@ document.addEventListener('keydown', (event) => {
     if (key === 'escape' && !dialogOpen) (document.activeElement as HTMLElement | null)?.blur();
   } else if (dialogOpen) {
     return;
+  } else if (mod && (key === 'c' || key === 'x') && copiesDesigns()) {
+    event.preventDefault();
+    void copySelection(clipboardDeps, key === 'x');
   } else if (shortcut) {
     event.preventDefault();
     shortcut(event.shiftKey);

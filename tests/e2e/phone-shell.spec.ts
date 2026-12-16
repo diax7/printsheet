@@ -403,6 +403,7 @@ test('every PC control has a path on the phone (the action inventory)', async ({
   await page.locator('#redo').click();
   await expect.poll(async () => (await designs(page)).length).toBe(3);
   await reach(page, page.locator('#export'));
+  await reach(page, page.locator('#sheet-switcher'));
 
   // Add images and Arrange (all): the bottom bar with nothing selected.
   await reach(page, barButton(page, 'Add'));
@@ -413,12 +414,10 @@ test('every PC control has a path on the phone (the action inventory)', async ({
   expect(chooser.isMultiple()).toBe(true);
   await reach(page, barButton(page, 'Arrange'));
 
-  // New, Open, Save, zoom, Fit, background, custom colour, grid: More.
+  // Open, Save, zoom, Fit, background, custom colour, grid: More.
   await barButton(page, 'More').click();
   for (const selector of [
-    '#new-sheet',
     '#open-project',
-    '#recent-sheets',
     '#save-project',
     '#zoom-in',
     '#zoom-out',

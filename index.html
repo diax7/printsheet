@@ -26,6 +26,16 @@
           </svg>
           <span>PrintSheet</span>
         </div>
+        <button
+          class="btn btn-quiet sheet-switcher"
+          id="sheet-switcher"
+          type="button"
+          aria-haspopup="menu"
+          aria-expanded="false"
+        >
+          <span class="sheet-switcher-name" id="sheet-switcher-name">New sheet</span>
+          <span class="sheet-switcher-chevron" data-icon="chevron-down" aria-hidden="true"></span>
+        </button>
         <div class="file-group" id="file-group">
           <button
             class="btn btn-quiet file-menu-btn"
@@ -33,14 +43,11 @@
             type="button"
             aria-expanded="false"
             aria-controls="file-actions"
-            title="New, Open and Save"
+            title="Open and Save"
           >
             File
           </button>
           <div class="file-actions" id="file-actions" role="group" aria-label="Project">
-            <button class="btn btn-quiet" id="new-sheet" type="button" title="Start an empty sheet">
-              New
-            </button>
             <button
               class="btn btn-quiet"
               id="open-project"
@@ -48,14 +55,6 @@
               title="Open a .printsheet project file"
             >
               Open
-            </button>
-            <button
-              class="btn btn-quiet"
-              id="recent-sheets"
-              type="button"
-              title="Reopen a past sheet kept in this browser"
-            >
-              Recent
             </button>
             <button
               class="btn btn-quiet"
@@ -126,9 +125,10 @@
             class="btn btn-quiet"
             id="zoom-fit"
             type="button"
+            data-icon="fit-width"
             title="Fit the sheet width to the window"
           >
-            Fit width
+            <span class="btn-label">Fit width</span>
           </button>
           <span class="sep" aria-hidden="true"></span>
           <div class="bg-picker" role="radiogroup" aria-label="Workspace background">
@@ -388,6 +388,7 @@
     <dialog class="dialog" id="preset-dialog" aria-labelledby="preset-title"></dialog>
     <dialog class="dialog" id="print-sizes-dialog" aria-labelledby="print-sizes-title"></dialog>
     <dialog class="dialog" id="recent-dialog" aria-labelledby="recent-title"></dialog>
+    <dialog class="dialog" id="rename-dialog" aria-labelledby="rename-title"></dialog>
     <dialog class="dialog" id="confirm-dialog"></dialog>
     <dialog class="dialog" id="arrange-dialog" aria-labelledby="arrange-title"></dialog>
     <dialog class="dialog" id="about-dialog" aria-labelledby="about-title"></dialog>

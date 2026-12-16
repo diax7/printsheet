@@ -224,6 +224,73 @@ describe('recent sheets', () => {
   });
 });
 
+/** Files `assetIds` under `id`, as the open sheet is kept again and again. */
+async function keep(recent: ReturnType<typeof createRecent>, id: string, ...assetIds: string[]) {
+  const now = headers(await recent.list()).find((h) => h.id === id);
+  return recent.file({
+    id,
+    ...(now ? { expectSavedAt: now.savedAt } : {}),
+    ...job(...assetIds),
+    thumb,
+  });
+}
+const nameOf = async (recent: ReturnType<typeof createRecent>, id: string) =>
+  headers(await recent.list()).find((h) => h.id === id);
+
+describe('recent sheet names', () => {
+  it('a default name follows the designs on every keep', async () => {
+    const recent = createRecent(memory(), queue());
+    await keep(recent, 'one', 'club');
+    expect(await nameOf(recent, 'one')).toMatchObject({ name: 'club', named: false });
+    await keep(recent, 'one', 'club', 'pocket', 'back');
+    expect(await nameOf(recent, 'one')).toMatchObject({ name: 'club, pocket +1', named: false });
+  });
+
+  it('a name the user gave stays through later keeps', async () => {
+    const recent = createRecent(memory(), queue());
+    await keep(recent, 'one', 'club');
+    await recent.rename('one', 'Ahmed order');
+    await keep(recent, 'one', 'club', 'pocket');
+    await keep(recent, 'one', 'club', 'pocket', 'back');
+    expect(await nameOf(recent, 'one')).toMatchObject({ name: 'Ahmed order', named: true });
+  });
+
+  it('an entry saved before names were marked keeps its name through two keeps', async () => {
+    const kv = memory();
+    const recent = createRecent(kv, queue());
+    await keep(recent, 'one', 'club');
+    const { named: _named, ...older } = kv.data.get('head:one') as RecentHeader;
+    kv.data.set('head:one', { ...older, name: 'Ahmed order' });
+    expect(await nameOf(recent, 'one')).toMatchObject({ name: 'Ahmed order' });
+    await keep(recent, 'one', 'club', 'pocket');
+    await keep(recent, 'one', 'club', 'pocket', 'back');
+    expect(await nameOf(recent, 'one')).toMatchObject({ name: 'Ahmed order', named: true });
+  });
+
+  it('a damaged named field makes the header unreadable', async () => {
+    const kv = memory();
+    const recent = createRecent(kv, queue());
+    await keep(recent, 'one', 'club');
+    kv.data.set('head:one', { ...(kv.data.get('head:one') as RecentHeader), named: 'yes' });
+    expect(await recent.list()).toEqual([{ id: 'one', damaged: true }]);
+  });
+
+  it('a keep from a stale copy carries the name into its new entry', async () => {
+    const recent = createRecent(memory(), queue());
+    const first = await keep(recent, 'one', 'club');
+    await recent.rename('one', 'Ahmed order');
+    await keep(recent, 'one', 'club', 'club');
+    const stale = await recent.file({
+      id: 'one',
+      expectSavedAt: first.savedAt,
+      ...job('pocket'),
+      thumb,
+    });
+    expect(stale.id).not.toBe('one');
+    expect(await nameOf(recent, stale.id)).toMatchObject({ name: 'Ahmed order', named: true });
+  });
+});
+
 describe('the autosave record link', () => {
   it('a record from before recent sheets has no link', () => {
     expect(readRecentLink({})).toBeNull();

@@ -9,6 +9,7 @@ import {
   addImages,
   collectErrors,
   designs,
+  newSheet,
   downloadBytes,
   exportFile,
   fixture,
@@ -89,7 +90,7 @@ test('stays a vector after a reload and a project file, and still prints at full
   ]);
   const file = path.join(info.outputDir, download.suggestedFilename());
   await download.saveAs(file);
-  await page.click('#new-sheet');
+  await newSheet(page);
   await expect.poll(async () => (await designs(page)).length).toBe(0);
   await page.setInputFiles('#project-input', file);
   await expect(row(page, 'corner').locator('.dpi')).toHaveText('Vector');

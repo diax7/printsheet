@@ -14,6 +14,10 @@ export interface MenuItem {
   icon?: string;
   /** Extra words for the tooltip, when the label alone is short. */
   title?: string;
+  /** Quiet text at the end of the item (a sheet's film length). */
+  detail?: string;
+  /** Marks the item that is in use now (the open sheet). */
+  current?: boolean;
   disabled?: boolean;
   run(): void;
 }
@@ -56,13 +60,15 @@ function entryElement(entry: MenuEntry): HTMLElement {
     {
       type: 'button',
       role: 'menuitem',
-      class: 'menu-item',
+      class: entry.current ? 'menu-item is-current' : 'menu-item',
       tabindex: '-1',
       disabled: entry.disabled,
       title: entry.title,
+      'aria-current': entry.current ? 'true' : undefined,
     },
     entry.icon ? icon(entry.icon) : el('span', { class: 'menu-icon-space' }),
-    el('span', { text: entry.label }),
+    el('span', { class: 'menu-label', text: entry.label }),
+    entry.detail ? el('span', { class: 'menu-detail', text: entry.detail }) : null,
   );
   // A mouse press must not move focus: it stays on the sheet, so arrows keep moving the design.
   button.addEventListener('mousedown', (event) => event.preventDefault());

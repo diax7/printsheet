@@ -55,6 +55,12 @@ export interface RecentSummary {
 export interface RecentHeader {
   id: string;
   name: string;
+  /**
+   * True when the user gave the name (Rename); false while it is the default, which each keep
+   * works out again from the designs. Absent on entries saved before it existed: those may have
+   * been renamed, so they count as named.
+   */
+  named?: boolean;
   savedAt: number;
   version: number;
   summary: RecentSummary;
@@ -93,6 +99,16 @@ export function defaultName(sheet: Sheet): string {
 
 const count = (x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x >= 0;
 
+/**
+ * The name a keep writes. A new entry, or one still on its default name, gets the default for
+ * the designs as they are now; a name the user gave (or an older entry's, which may be one)
+ * stays. A keep from a stale copy carries the old entry's name into its new entry the same way.
+ */
+function nameFor(existing: RecentHeader | null, sheet: Sheet): { name: string; named: boolean } {
+  const named = existing ? (existing.named ?? true) : false;
+  return named && existing ? { name: existing.name, named } : { name: defaultName(sheet), named };
+}
+
 /** A header read back from storage, or null when it is damaged. */
 export function readHeader(v: unknown): RecentHeader | null {
   if (typeof v !== 'object' || v === null) return null;
@@ -103,6 +119,7 @@ export function readHeader(v: unknown): RecentHeader | null {
     typeof h['name'] === 'string' &&
     h['name'].length > 0 &&
     h['name'].length <= MAX_NAME &&
+    (h['named'] === undefined || typeof h['named'] === 'boolean') &&
     count(h['savedAt']) &&
     count(h['version']) &&
     typeof s === 'object' &&
@@ -200,7 +217,7 @@ export function createRecent(kv: KeyValue, withLock: WithLock): Recent {
       const version = formatVersion(request.sheet, request.assets);
       const header: RecentHeader = {
         id,
-        name: !stale && existing ? existing.name : defaultName(request.sheet),
+        ...nameFor(existing, request.sheet),
         savedAt,
         version,
         summary: summarize(request.sheet),
@@ -258,7 +275,7 @@ export function createRecent(kv: KeyValue, withLock: WithLock): Recent {
     if (!label) return;
     await withLock(async () => {
       const header = readHeader(await kv.get(HEAD + id));
-      if (header) await kv.setMany([[HEAD + id, { ...header, name: label }]]);
+      if (header) await kv.setMany([[HEAD + id, { ...header, name: label, named: true }]]);
     });
   }
 
