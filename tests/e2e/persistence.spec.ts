@@ -8,6 +8,7 @@ import {
   addImages,
   collectErrors,
   designs,
+  newSheet,
   openApp,
   selectInList,
   state,
@@ -75,7 +76,7 @@ test('saves a project file and opens it again exactly', async ({ page }, info) =
   const file = path.join(info.outputDir, download.suggestedFilename());
   await download.saveAs(file);
 
-  await page.click('#new-sheet');
+  await newSheet(page);
   await expect.poll(async () => (await designs(page)).length).toBe(0);
 
   await page.setInputFiles('#project-input', file);
@@ -104,7 +105,7 @@ test('a 1 px image and a hairline survive a reload and a project round trip', as
   ]);
   const file = path.join(info.outputDir, download.suggestedFilename());
   await download.saveAs(file);
-  await page.click('#new-sheet');
+  await newSheet(page);
   await expect.poll(async () => (await designs(page)).length).toBe(0);
   await page.setInputFiles('#project-input', file);
   await expect(page.locator('.design-item')).toHaveCount(3);
@@ -191,7 +192,7 @@ test('a new sheet in one tab does not destroy the sheet another tab is saving', 
   const other = await context.newPage();
   await openApp(other);
   await expect(other.locator('.design-item')).toHaveCount(2);
-  await other.click('#new-sheet');
+  await newSheet(other);
   await expect(other.locator('.design-item')).toHaveCount(0);
   await other.waitForTimeout(900);
   await other.close();

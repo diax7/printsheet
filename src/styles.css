@@ -117,6 +117,33 @@ select {
   color: var(--ink);
 }
 
+/* The sheet switcher: the open sheet's name, cut short with an ellipsis when it is long. It is
+   the one top-bar button that gives way when the bar is full (`.btn` is `flex: none`), and it
+   gives way before the toolbar does (the high shrink). */
+.topbar .sheet-switcher {
+  display: flex;
+  flex: 0 1000 auto;
+  align-items: center;
+  gap: 4px;
+  min-width: 64px;
+  max-width: 260px;
+  padding-inline: 8px 6px;
+  font-weight: 600;
+}
+
+.sheet-switcher-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sheet-switcher-chevron svg {
+  display: block;
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+}
+
 .file-group {
   position: relative;
   display: flex;
@@ -129,7 +156,7 @@ select {
   gap: 2px;
 }
 
-/* Below 1340 px New, Open, Recent and Save move into this drop-down instead of disappearing. */
+/* Below 1340 px Open and Save move into this drop-down instead of disappearing. */
 .file-group .file-menu-btn {
   display: none;
 }
@@ -157,7 +184,7 @@ select {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
@@ -1081,6 +1108,27 @@ input[aria-invalid='true'] {
   color: var(--muted);
 }
 
+.menu-label {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.menu-detail {
+  margin-inline-start: auto;
+  padding-inline-start: 16px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-item.is-current {
+  font-weight: 600;
+}
+
+.menu-item.is-current svg {
+  color: var(--accent);
+}
+
 .menu-item:hover:not(:disabled),
 .menu-item:focus-visible {
   background: var(--chrome);
@@ -1501,7 +1549,7 @@ progress {
 
 /*
  * Narrower PC windows keep every top-bar control by dropping words, never buttons: first the
- * app's name and "of film", then the names of Add images and Arrange (their icons and tooltips
+ * app's name and "of film", then the names of Add images and Arrange, then Fit width (their icons and tooltips
  * stay, and screen readers still hear the names).
  */
 @media (min-width: 821px) and (max-width: 1260px) {
@@ -1517,7 +1565,7 @@ progress {
   }
 }
 
-@media (min-width: 821px) and (max-width: 980px) {
+@media (min-width: 821px) and (max-width: 1070px) {
   #add-images,
   #arrange {
     width: 32px;
@@ -1530,6 +1578,32 @@ progress {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+
+/* Below 920 px Fit width keeps only its icon too, the sheet switcher drops its chevron, and the
+   gaps tighten. */
+@media (min-width: 821px) and (max-width: 920px) {
+  .topbar,
+  .topbar-end {
+    gap: 6px;
+  }
+  .topbar .toolbar {
+    gap: 2px;
+  }
+  #zoom-fit {
+    width: 32px;
+    padding: 0;
+  }
+  #zoom-fit .btn-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .sheet-switcher-chevron {
+    display: none;
   }
 }
 
@@ -1730,7 +1804,7 @@ progress {
   .panel-right {
     border: 0;
   }
-  /* Top bar: logo, film metres, Undo, Redo, Export. */
+  /* Top bar: logo, sheet switcher (it gives way first), film metres, Undo, Redo, Export. */
   .topbar {
     gap: 6px;
     padding: 6px 10px;

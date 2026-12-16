@@ -48,9 +48,29 @@ function group(title: string): HTMLElement {
   return el('div', { class: 'sheet-group' }, el('h3', { text: title }));
 }
 
+/** Paste on a phone: no Ctrl+V there. It closes the More sheet so the result shows. */
+function pasteButton(sheets: Record<SheetName, BottomSheet>, paste: () => void): HTMLElement {
+  const button = el('button', {
+    class: 'btn btn-outline',
+    type: 'button',
+    id: 'phone-paste',
+    text: 'Paste',
+  });
+  button.addEventListener('click', () => {
+    sheets.more.close();
+    paste();
+  });
+  return el('div', { class: 'file-actions phone-paste-row' }, button);
+}
+
 /** Every element that moves, in the order it is put into its sheet. */
-function plannedMoves(sheets: Record<SheetName, BottomSheet>, stage: HTMLElement): Move[] {
+function plannedMoves(
+  sheets: Record<SheetName, BottomSheet>,
+  stage: HTMLElement,
+  paste: () => void,
+): Move[] {
   const file = group('File');
+  file.append(pasteButton(sheets, paste));
   const view = el('div', { class: 'sheet-tools' });
   const viewGroup = group('View');
   viewGroup.append(view);
@@ -216,7 +236,7 @@ export function mountPhoneShell(deps: PhoneShellDeps): {
   app.append(barElement, ...Object.values(sheets).map((s) => s.element));
   const checks = mountDesignChecks(store, sheets.designs.body);
   mountKeyboardLift(Object.values(sheets));
-  const moves = plannedMoves(sheets, deps.stage);
+  const moves = plannedMoves(sheets, deps.stage, () => deps.paste());
   const query = matchMedia(PHONE_QUERY);
   let phone = false;
 

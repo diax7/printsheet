@@ -36,6 +36,19 @@ export async function openApp(page: Page): Promise<void> {
   await page.waitForSelector('body[data-ready="true"]');
 }
 
+/** Start a new sheet from the sheet switcher in the top bar. */
+export async function newSheet(page: Page): Promise<void> {
+  await page.click('#sheet-switcher');
+  // First: an empty open sheet is also listed as "New sheet", below this one.
+  await page.getByRole('menuitem', { name: 'New sheet', exact: true }).first().click();
+}
+
+/** Open the full list of kept sheets from the sheet switcher. */
+export async function openAllSheets(page: Page): Promise<void> {
+  await page.click('#sheet-switcher');
+  await page.getByRole('menuitem', { name: 'Recent sheets…' }).click();
+}
+
 type SerialState = Omit<AppState, 'assets' | 'masks'> & {
   /** Ids of the images whose ink mask is ready. */
   masks: string[];

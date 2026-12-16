@@ -6,6 +6,9 @@
 const PATHS: Record<string, string> = {
   add: 'M12 5v14M5 12h14',
   plus: 'M12 5v14M5 12h14',
+  edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4',
+  clock: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2',
+  'chevron-down': 'M6 9l6 6 6-6',
   minus: 'M5 12h14',
   undo: 'M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11',
   redo: 'm15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13',
@@ -18,6 +21,8 @@ const PATHS: Record<string, string> = {
   'flip-h': 'M12 3v18M8 7 3 12l5 5V7zM16 7l5 5-5 5V7z',
   'flip-v': 'M3 12h18M7 8l5-5 5 5H7zM7 16l5 5 5-5H7z',
   duplicate: 'M8 8h12v12H8zM4 16V4h12',
+  copy: 'M9 3h6v3H9zM8 4.5H5V21h14V4.5h-3M9 12h6M9 16h4',
+  paste: 'M9 3h6v3H9zM8 4.5H5V21h14V4.5h-3M12 10v7M9 14l3 3 3-3',
   delete: 'M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3',
   lock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 8 0v4',
   unlock: 'M6 11h12v10H6zM8 11V7a4 4 0 0 1 7.5-2',
@@ -35,6 +40,7 @@ const PATHS: Record<string, string> = {
   close: 'M6 6l12 12M18 6 6 18',
   copies: 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z',
   resize: 'M14 4h6v6M10 20H4v-6M20 4l-7 7M4 20l7-7',
+  'fit-width': 'M3 5v14M21 5v14M7 12h10M10 9l-3 3 3 3M14 9l3 3-3 3',
   list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
   sheet: 'M6 3h12v18H6zM9 7h6M9 11h6M9 15h3',
   photo: 'M3 5h18v14H3zM3 16l5-5 4 4 3-3 6 6M16 8.5v.01',
@@ -111,6 +117,11 @@ export function byId<T extends HTMLElement = HTMLElement>(id: string): T {
   const element = document.getElementById(id);
   if (!element) throw new Error(`The page is missing #${id}`);
   return element as T;
+}
+
+/** A dialog covers the editor: a `<dialog>` or the Photo Editor (an aria-modal element). */
+export function modalOpen(): boolean {
+  return document.querySelector('dialog[open], [aria-modal="true"]') !== null;
 }
 
 /** True while the user is typing in a field, so keyboard shortcuts stay out of the way. */

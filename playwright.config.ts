@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 
 /**
  * Browser tests against the built single file (run `npm run e2e`, which builds first), in two
- * projects:
+ * Chromium projects (and Firefox and WebKit for the paste spec, `clipboard-engines.spec.ts`):
  *  - "file": dist/index.html opened from disk, as with a downloaded copy;
  *  - "served": the same file served with the hosted page's headers (vercel.json, through
  *    scripts/serve.mjs), so anything the Content-Security-Policy would break fails here.
@@ -24,7 +24,29 @@ export default defineConfig({
     acceptDownloads: true,
     trace: 'retain-on-failure',
   },
-  projects: [{ name: 'file' }, { name: 'served', use: { baseURL: SERVED }, grepInvert: /@stress/ }],
+  projects: [
+    { name: 'file' },
+    { name: 'served', use: { baseURL: SERVED }, grepInvert: /@stress/ },
+    // Pasting designs in the other engines: one spec, served (a secure context in every engine).
+    {
+      name: 'firefox',
+      use: {
+        ...devices['Desktop Firefox'],
+        viewport: { width: 1440, height: 900 },
+        baseURL: SERVED,
+      },
+      testMatch: /clipboard-engines\.spec\.ts/,
+    },
+    {
+      name: 'webkit',
+      use: {
+        ...devices['Desktop Safari'],
+        viewport: { width: 1440, height: 900 },
+        baseURL: SERVED,
+      },
+      testMatch: /clipboard-engines\.spec\.ts/,
+    },
+  ],
   webServer: {
     command: 'node scripts/serve.mjs 4300',
     url: SERVED,

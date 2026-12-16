@@ -41,6 +41,10 @@ export interface ActionBarDeps {
   arrange(ids: readonly string[]): void;
   /** Opens the Photo Editor on this design's image. */
   editPhoto(id: string): void;
+  /** Copies the selected designs to the clipboard. */
+  copy(): void;
+  /** Pastes designs or an image from the clipboard. */
+  paste(): void;
 }
 
 export interface BarButton {
@@ -229,8 +233,11 @@ export function moreEntries(deps: ActionBarDeps): MenuEntry[] {
         chosen.map((x) => x.id),
       ),
   };
+  const copy: MenuEntry = { label: 'Copy', icon: 'copy', run: () => deps.copy() };
   if (chosen.length > 1)
     return [
+      copy,
+      SEPARATOR,
       halftone,
       ...(whole
         ? [
@@ -253,6 +260,8 @@ export function moreEntries(deps: ActionBarDeps): MenuEntry[] {
   const order = (target: ReorderTarget): void =>
     store.commit(reorder(store.get().sheet, d.id, target));
   return [
+    copy,
+    SEPARATOR,
     {
       label: 'Flip vertically',
       icon: 'flip-v',
@@ -520,12 +529,26 @@ function openMoreMenu(deps: ActionBarDeps, bar: HTMLElement, at: { x: number; y:
   });
 }
 
+/** Right-click on empty sheet: Paste. */
+function openPasteMenu(deps: ActionBarDeps, at: { x: number; y: number }): void {
+  openMenu({
+    label: 'Sheet',
+    entries: [{ label: 'Paste', icon: 'paste', run: () => deps.paste() }],
+    at,
+    returnFocus: null,
+    fallbackFocus: deps.scroller,
+    focusFirst: false,
+  });
+}
+
 function mountRightClick(deps: ActionBarDeps, bar: HTMLElement): void {
   deps.surface.addEventListener('contextmenu', (event) => {
     const id = deps.view.targetAt(event.clientX, event.clientY);
-    // Over empty sheet or mat the browser's own menu stays.
-    if (!id) return;
     event.preventDefault();
+    if (!id) {
+      openPasteMenu(deps, { x: event.clientX, y: event.clientY });
+      return;
+    }
     if (!deps.store.get().selection.includes(id)) deps.store.setSelection([id]);
     openMoreMenu(deps, bar, { x: event.clientX, y: event.clientY });
   });

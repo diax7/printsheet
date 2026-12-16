@@ -4,7 +4,15 @@
  */
 import path from 'node:path';
 import { expect, test } from '@playwright/test';
-import { addImages, collectErrors, designs, fixture, openApp, selectInList } from './helpers';
+import {
+  addImages,
+  collectErrors,
+  designs,
+  fixture,
+  newSheet,
+  openApp,
+  selectInList,
+} from './helpers';
 
 let errors: string[] = [];
 test.beforeEach(async ({ page }) => {
@@ -47,7 +55,7 @@ test('the file type survives a reload and a project file', async ({ page }, info
   ]);
   const file = path.join(info.outputDir, download.suggestedFilename());
   await download.saveAs(file);
-  await page.click('#new-sheet');
+  await newSheet(page);
   await expect.poll(async () => (await designs(page)).length).toBe(0);
   await page.setInputFiles('#project-input', file);
   await expect(badge(page, 'photo')).toHaveText('JPG');

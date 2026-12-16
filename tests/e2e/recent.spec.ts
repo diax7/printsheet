@@ -9,6 +9,8 @@ import {
   designs,
   downloadBytes,
   exportFile,
+  newSheet as clickNewSheet,
+  openAllSheets,
   openApp,
   state,
   typeField,
@@ -29,12 +31,12 @@ const cardFor = (page: Page, name: string): Locator =>
   dialog(page).locator('.recent-card', { hasText: name });
 
 async function openList(page: Page): Promise<void> {
-  await page.click('#recent-sheets');
+  await openAllSheets(page);
   await expect(dialog(page)).toBeVisible();
 }
 
 async function newSheet(page: Page): Promise<void> {
-  await page.click('#new-sheet');
+  await clickNewSheet(page);
   await expect.poll(async () => (await designs(page)).length).toBe(0);
 }
 
@@ -46,7 +48,7 @@ test('New files the sheet without a confirm; Open it again brings it back', asyn
   await addImages(page, ['f-shape.png']);
   await typeField(page, '#insp-width', '9');
   const before = (await state(page)).sheet;
-  await page.click('#new-sheet');
+  await clickNewSheet(page);
   await expect(page.locator('#confirm-dialog')).toBeHidden();
   await expect.poll(async () => (await designs(page)).length).toBe(0);
   const toast = page.locator('.toast', { hasText: 'Moved to Recent sheets' });
@@ -213,7 +215,7 @@ test('storage full while filing: the sheet stays, the error says why, Start new 
   await page.evaluate(() => {
     (window as unknown as { failSaves?: boolean }).failSaves = true;
   });
-  await page.click('#new-sheet');
+  await clickNewSheet(page);
   const error = page.locator('.toast.error', { hasText: 'Could not keep this sheet' });
   await expect(error).toContainText('out of space');
   expect(await designs(page)).toHaveLength(1);
@@ -236,7 +238,7 @@ test('an edit made while the sheet is being kept is kept too', async ({ page }) 
   await expect
     .poll(() => page.evaluate(() => typeof (window as { releaseLock?: unknown }).releaseLock))
     .toBe('function');
-  await page.click('#new-sheet');
+  await clickNewSheet(page);
   await expect(page.locator('#busy')).toHaveText('Keeping this sheet…');
   await typeField(page, '#insp-width', '12');
   await page.evaluate(() => (window as unknown as { releaseLock: () => void }).releaseLock());
@@ -269,7 +271,7 @@ test('two tabs on the same sheet each keep their own version', async ({ page, co
   await newSheet(page);
   await other.locator('.design-item .design-pick').click();
   await typeField(other, '#insp-width', '15');
-  await other.click('#new-sheet');
+  await clickNewSheet(other);
   await expect.poll(async () => (await designs(other)).length).toBe(0);
   await other.close();
   await openList(page);
@@ -292,15 +294,13 @@ test.describe('on a phone', () => {
     test.skip(browserName !== 'chromium', 'touch is sent through the Chromium DevTools protocol');
     await addImages(page, ['f-shape.png']);
     await page.keyboard.press('Escape');
-    await page.locator('#phone-bar').getByRole('button', { name: 'More', exact: true }).click();
-    await page.locator('#new-sheet').click();
+    await clickNewSheet(page);
     await expect.poll(async () => (await designs(page)).length).toBe(0);
     await page.keyboard.press('Escape');
     await page.locator('#recent-start .recent-open').first().tap();
     await expect.poll(async () => (await designs(page)).length).toBe(1);
     await page.keyboard.press('Escape');
-    await page.locator('#phone-bar').getByRole('button', { name: 'More', exact: true }).click();
-    await page.locator('#recent-sheets').click();
+    await openAllSheets(page);
     await expect(dialog(page)).toBeVisible();
     const card = await cards(page).first().locator('.recent-open').boundingBox();
     expect(card?.height).toBeGreaterThanOrEqual(44);
